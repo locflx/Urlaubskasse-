@@ -266,14 +266,15 @@ function renderTrip() {
     body = `
       <h2>Wer zahlt wem</h2>
       <div class="card">${tr.length ? tr.map((x, i) => `
-        <div class="transfer"><div class="grow"><b>${esc(person(x.from).name)}</b> <span class="muted">zahlt an</span> <b>${esc(person(x.to).name)}</b><div class="big-amount" style="font-size:22px">${fmt(x.cents, cur)}</div></div>
+        <div class="transfer"><div class="grow" data-pair="${esc(x.from)}|${esc(x.to)}" style="cursor:pointer"><b>${esc(person(x.from).name)}</b> <span class="muted">zahlt an</span> <b>${esc(person(x.to).name)}</b><div class="big-amount" style="font-size:22px">${fmt(x.cents, cur)}</div></div>
         <button class="btn sm" data-paid="${i}">Erledigt</button></div>`).join('') : '<p class="center muted">Alles ausgeglichen. Niemand schuldet jemandem etwas.</p>'}</div>
       <p class="muted small">Das sind so wenige Überweisungen wie möglich. Tipp auf „Erledigt“, wenn das Geld geflossen ist.</p>
       <h2>Kontostand pro Person</h2>
+      <p class="muted small" style="margin-top:-4px">Tipp auf einen Namen, um jeden einzelnen Posten zu sehen.</p>
       <div class="card">${S.people.map(p => { const v = bal[p.id] || 0, w = Math.abs(v) / max * 50; return `
-        <div class="bal"><b style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${esc(p.name)}</b>
+        <div class="bal" data-who="${esc(p.id)}" style="cursor:pointer"><b style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${esc(p.name)}</b>
         <div class="bar"><i style="${v >= 0 ? `left:50%;width:${w}%;background:var(--ok)` : `right:50%;width:${w}%;background:var(--bad)`}"></i></div>
-        <span class="amt ${v > 0 ? 'pos' : v < 0 ? 'neg' : 'muted'}">${v > 0 ? '+' : ''}${fmt(v, cur)}</span></div>`; }).join('')}</div>
+        <span class="amt ${v > 0 ? 'pos' : v < 0 ? 'neg' : 'muted'}">${v > 0 ? '+' : ''}${fmt(v, cur)} <span class="muted">›</span></span></div>`; }).join('')}</div>
       <h2>Wer hat wie viel verbraucht</h2>
       <div class="card">${S.people.map(p => `<div class="row" style="padding:6px 0"><span class="grow">${esc(p.name)}</span><span class="amt">${fmt(spent[p.id] || 0, cur)}</span></div>`).join('')}
       <div class="row" style="padding:10px 0 0;border-top:1px solid var(--line);margin-top:6px"><b class="grow">Gesamt</b><b class="amt">${fmt(total, cur)}</b></div></div>
@@ -286,7 +287,7 @@ function renderTrip() {
       <div class="code" style="margin:10px 0 14px">${esc(t.invite_code)}</div>
       <button class="btn" id="share">Code teilen</button></div>
       <h2>Leute in dieser Reise</h2>
-      <div class="card list">${S.people.map(p => `<div class="item" data-pp="${esc(p.id)}">${dot(p.name, p.id)}<div class="grow"><b>${esc(p.name)}</b><div class="muted small">${p.user_id ? (p.user_id === S.user.id ? 'Das bist du' : 'Hat die App') : 'Noch nicht beigetreten'}</div></div><span class="muted">✎</span></div>`).join('')}</div>
+      <div class="card list">${S.people.map(p => `<div class="item" data-pp="${esc(p.id)}">${dot(p.name, p.id)}<div class="grow"><b>${esc(p.name)}</b><div class="muted small">${p.user_id ? (p.user_id === S.user.id ? 'Das bist du' : 'Hat die App') : 'Noch nicht beigetreten'}</div></div><span class="muted">›</span></div>`).join('')}</div>
       <form id="addP" class="row"><input id="newP" placeholder="Name hinzufügen" maxlength="40" class="grow"><button class="btn">Dazu</button></form>
       <h2>Reise</h2>
       <div class="card"><div class="row"><span class="grow">Abrechnungswährung</span><b>${esc(cur)}</b></div></div>
@@ -302,7 +303,9 @@ function renderTrip() {
   view.querySelectorAll('[data-paid]').forEach(b => b.onclick = () => markPaid(view._transfers[b.dataset.paid]));
   $('#copySum') && ($('#copySum').onclick = () => copyText(summaryText()));
   $('#share') && ($('#share').onclick = () => shareCode());
-  view.querySelectorAll('[data-pp]').forEach(el => el.onclick = () => renamePerson(person(el.dataset.pp)));
+  view.querySelectorAll('[data-pp]').forEach(el => el.onclick = () => personSheet(el.dataset.pp));
+  view.querySelectorAll('[data-who]').forEach(el => el.onclick = () => personSheet(el.dataset.who));
+  view.querySelectorAll('[data-pair]').forEach(el => el.onclick = () => { const [a, b] = el.dataset.pair.split('|'); personSheet(a, 'pair', b); });
   $('#addP') && ($('#addP').onsubmit = async e => { e.preventDefault(); const n = $('#newP').value.trim(); if (!n) return; const { error } = await sb.from('trip_people').insert({ trip_id: t.id, name: n }); if (error) return toast(errText(error)); await loadTrip(); renderTrip(); });
   $('#leave') && ($('#leave').onclick = leaveSheet);
   document.querySelector('.fab')?.remove();
@@ -329,6 +332,81 @@ async function markPaid(x) {
   const { error } = await sb.from('expenses').insert({ trip_id: S.trip.id, kind: 'pay', title: 'Ausgleich', amount: x.cents / 100, currency: S.trip.currency, rate: 1, base_cents: x.cents, payer: x.from, to_person: x.to, shares: {}, category: 'sonst', spent_on: today() });
   if (error) return toast(errText(error));
   await loadTrip(); renderTrip(); toast('Als bezahlt eingetragen');
+}
+
+// ---------- Einzelheiten zu einer Person: alles nachvollziehbar ----------
+function shareOf(x, pid) { const hit = split(Number(x.base_cents), x.shares).find(([id]) => id === pid); return hit ? hit[1] : 0; }
+function personSheet(pid, view0, otherId) {
+  const cur = S.trip.currency, p = person(pid), mine = me();
+  const others = S.people.filter(o => o.id !== pid);
+  let other = otherId || (mine && mine.id !== pid ? mine.id : others[0]?.id);
+  let mode = view0 || (other ? 'pair' : 'all');
+  const nm = id => (mine && id === mine.id) ? 'du' : person(id).name;
+  const Nm = id => { const n = nm(id); return n === 'du' ? 'Du' : n; };
+  const sign = v => `<span class="amt ${v > 0 ? 'pos' : v < 0 ? 'neg' : 'muted'}">${v > 0 ? '+' : ''}${fmt(v, cur)}</span>`;
+  const rows = list => list.length ? `<div class="card list" style="padding:4px 12px">${list.map(r => `
+      <div class="item" style="cursor:default;align-items:flex-start"><div class="grow"><b>${esc(r.title)}</b><div class="muted small">${fmtDate(r.date)} · ${r.text}</div></div>${sign(r.v)}</div>`).join('')}</div>`
+    : '<p class="muted center pad">Hier gibt es noch nichts.</p>';
+  const draw = () => {
+    let body = '';
+    if (mode === 'all') {
+      let sum = 0;
+      const list = [];
+      for (const x of [...S.exps].reverse()) {
+        const c = Number(x.base_cents);
+        if (x.kind === 'pay') {
+          if (x.payer === pid) list.push({ title: 'Ausgleich an ' + person(x.to_person).name, date: x.spent_on, text: `${esc(Nm(pid) === 'Du' ? 'Du hast' : p.name + ' hat')} ${fmt(c, cur)} überwiesen`, v: c });
+          else if (x.to_person === pid) list.push({ title: 'Ausgleich von ' + person(x.payer).name, date: x.spent_on, text: `${fmt(c, cur)} bekommen`, v: -c });
+          continue;
+        }
+        const paid = x.payer === pid ? c : 0, sh = shareOf(x, pid);
+        if (!paid && !sh) continue;
+        const parts = [];
+        if (paid) parts.push(`bezahlt ${fmt(paid, cur)}`);
+        parts.push(sh ? `Anteil ${fmt(sh, cur)}` : 'nicht dabei');
+        list.push({ title: x.title || catName(x.category), date: x.spent_on, text: parts.join(' · '), v: paid - sh });
+      }
+      list.forEach(r => sum += r.v);
+      list.reverse();
+      body = rows(list) + `<div class="card row"><b class="grow">${sum > 0 ? esc(p.name) + ' bekommt' : sum < 0 ? esc(p.name) + ' schuldet' : 'Ausgeglichen'}</b><b class="amt ${sum > 0 ? 'pos' : sum < 0 ? 'neg' : ''}">${fmt(Math.abs(sum), cur)}</b></div>
+        <p class="muted small">Plus heißt: Hat mehr bezahlt, als auf ${esc(p.name)} entfällt. Minus heißt: Hat weniger bezahlt.</p>`;
+    } else {
+      // Immer aus deiner Sicht, wenn du beteiligt bist: positiv = B schuldet A
+      const A = mine && other === mine.id ? other : pid, B = A === pid ? other : pid;
+      const isMe = id => mine && id === mine.id;
+      const name = id => isMe(id) ? 'du' : person(id).name, Name = id => isMe(id) ? 'Du' : person(id).name;
+      const hat = id => isMe(id) ? 'hast' : 'hat', anteil = id => isMe(id) ? 'dein Anteil' : 'Anteil von ' + person(id).name;
+      const dat = id => isMe(id) ? 'dir' : person(id).name;
+      let sum = 0;
+      const list = [];
+      for (const x of S.exps) {
+        const c = Number(x.base_cents);
+        if (x.kind === 'pay') {
+          if (x.payer === B && x.to_person === A) list.push({ title: 'Ausgleich', date: x.spent_on, text: `${esc(Name(B))} ${hat(B)} ${fmt(c, cur)} an ${esc(dat(A))} gezahlt`, v: -c });
+          else if (x.payer === A && x.to_person === B) list.push({ title: 'Ausgleich', date: x.spent_on, text: `${esc(Name(A))} ${hat(A)} ${fmt(c, cur)} an ${esc(dat(B))} gezahlt`, v: c });
+          continue;
+        }
+        if (x.payer === A) { const sh = shareOf(x, B); if (sh) list.push({ title: x.title || catName(x.category), date: x.spent_on, text: `${esc(Name(A))} ${hat(A)} bezahlt, ${esc(anteil(B))}: ${fmt(sh, cur)}`, v: sh }); }
+        else if (x.payer === B) { const sh = shareOf(x, A); if (sh) list.push({ title: x.title || catName(x.category), date: x.spent_on, text: `${esc(Name(B))} ${hat(B)} bezahlt, ${esc(anteil(A))}: ${fmt(sh, cur)}`, v: -sh }); }
+      }
+      list.forEach(r => sum += r.v);
+      const owe = id => isMe(id) ? 'schuldest' : 'schuldet';
+      const who = sum > 0 ? `${esc(Name(B))} ${owe(B)} ${esc(dat(A))}` : sum < 0 ? `${esc(Name(A))} ${owe(A)} ${esc(dat(B))}` : 'Zwischen euch ist alles ausgeglichen';
+      body = `<label for="psOther" style="margin-top:0">Zwischen ${esc(isMe(pid) ? 'dir' : p.name)} und</label>
+        <select id="psOther">${others.map(o => `<option value="${esc(o.id)}"${o.id === other ? ' selected' : ''}>${esc(isMe(o.id) ? 'dir' : o.name)}</option>`).join('')}</select>
+        <div style="height:10px"></div>` + rows(list) +
+        `<div class="card row"><b class="grow">${who}</b><b class="amt ${sum > 0 ? 'pos' : sum < 0 ? 'neg' : ''}">${sum ? fmt(Math.abs(sum), cur) : ''}</b></div>
+        <p class="muted small">Plus heißt: ${esc(name(B))} ${owe(B)} ${esc(dat(A))} etwas. Minus heißt: umgekehrt. Die Abrechnung „Wer zahlt wem“ fasst alle zusammen, damit es weniger Überweisungen werden. Deshalb kann die Überweisung dort anders aussehen als hier.</p>`;
+    }
+    const card = openSheet(`<h3>${esc(p.name)}</h3>
+      ${others.length ? `<div class="seg"><button data-v="pair" class="${mode === 'pair' ? 'on' : ''}">Zwischen euch</button><button data-v="all" class="${mode === 'all' ? 'on' : ''}">Alles von ${esc(p.name)}</button></div>` : ''}
+      ${body}
+      <button class="btn alt block" id="psEdit" style="margin-top:6px">Namen bearbeiten</button>`);
+    card.querySelectorAll('[data-v]').forEach(b => b.onclick = () => { mode = b.dataset.v; draw(); });
+    const sel = card.querySelector('#psOther'); if (sel) sel.onchange = () => { other = sel.value; draw(); };
+    card.querySelector('#psEdit').onclick = () => renamePerson(p);
+  };
+  draw();
 }
 
 function renamePerson(p) {
@@ -626,7 +704,7 @@ function renderMore() {
     <h2>Bald dabei</h2>
     <div class="card"><p style="margin-top:0"><b>Finanzen</b></p><p class="muted" style="margin-bottom:0">Watchlist mit Aktienkursen und eigene Investmentideen, privat für dich. Kommt in einer der nächsten Versionen.</p></div>
     <button class="btn alt block" id="logout">Abmelden</button>
-    <p class="muted small center" style="margin-top:20px">Urlaubskasse · Version 0.4</p>`;
+    <p class="muted small center" style="margin-top:20px">Urlaubskasse · Version 0.5</p>`;
   $('#nameF').onsubmit = async e => {
     e.preventDefault();
     const { data, error } = await sb.auth.updateUser({ data: { name: $('#nm').value.trim() } });
