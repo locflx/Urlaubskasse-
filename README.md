@@ -1,8 +1,8 @@
 # Urlaubskasse
 
-App, um Urlaubskosten unter Freunden fair aufzuteilen. Android als installierbare App (APK), iPhone als Web-App zum Home-Bildschirm.
+Eine App von POW Studios. App, um Urlaubskosten unter Freunden fair aufzuteilen. Android als installierbare App (APK), iPhone als Web-App zum Home-Bildschirm.
 
-## Was sie kann (Version 0.5)
+## Was sie kann (Version 0.6)
 
 - Start nur mit Namen, ohne E-Mail und Passwort (anonymes Konto im Hintergrund); verlorene Namen lassen sich in der Gruppe wieder freigeben
 - Reisen anlegen, Freunde per Einladungscode dazuholen (auch Leute ohne App lassen sich eintragen und später zuordnen)

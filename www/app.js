@@ -91,7 +91,8 @@ function renderAuth() {
       <p class="muted small">Kein Konto, keine E-Mail, kein Passwort. Dein Name ist nur für deine Freunde sichtbar.</p>
       <div id="aErr" class="err"></div>
       <button class="btn block" style="margin-top:8px">Los geht's</button>
-    </form>`;
+    </form>
+    <p class="muted small center" style="margin-top:28px">von <b>POW Studios</b></p>`;
   $('#authForm').onsubmit = async e => {
     e.preventDefault();
     const btn = e.target.querySelector('.btn'); btn.disabled = true; $('#aErr').textContent = '';
@@ -704,7 +705,7 @@ function renderMore() {
     <h2>Bald dabei</h2>
     <div class="card"><p style="margin-top:0"><b>Finanzen</b></p><p class="muted" style="margin-bottom:0">Watchlist mit Aktienkursen und eigene Investmentideen, privat für dich. Kommt in einer der nächsten Versionen.</p></div>
     <button class="btn alt block" id="logout">Abmelden</button>
-    <p class="muted small center" style="margin-top:20px">Urlaubskasse · Version 0.5</p>`;
+    <p class="muted small center" style="margin-top:20px">Urlaubskasse · Version 0.6<br>eine App von <b>POW Studios</b></p>`;
   $('#nameF').onsubmit = async e => {
     e.preventDefault();
     const { data, error } = await sb.auth.updateUser({ data: { name: $('#nm').value.trim() } });
