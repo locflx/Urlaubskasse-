@@ -18,8 +18,8 @@ type Station = {
   e5: number | null; e10: number | null; diesel: number | null;
 };
 
-const get = (url: string, headers: Record<string, string> = {}) =>
-  fetch(url, { headers: { ...UA, ...headers }, signal: AbortSignal.timeout(20000) });
+const get = (url: string, headers: Record<string, string> = {}, ms = 12000) =>
+  fetch(url, { headers: { ...UA, ...headers }, signal: AbortSignal.timeout(ms) });
 
 function km(lat1: number, lng1: number, lat2: number, lng2: number) {
   const r = Math.PI / 180, a = Math.sin((lat2 - lat1) * r / 2) ** 2 +

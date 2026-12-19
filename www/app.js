@@ -815,7 +815,8 @@ async function renderFuel() {
     const c = store.get(key, null);
     if (c && Date.now() - c.t < 5 * 60e3) { data = c.d; return draw(); }
     msg('Suche Tankstellen …');
-    const { data: d, error } = await sb.functions.invoke('tanken', { body });
+    const res = await Promise.race([sb.functions.invoke('tanken', { body }), new Promise(r => setTimeout(() => r({ data: { error: 'timeout' } }), 30000))]);
+    const { data: d, error } = res;
     if (S.tab !== 'fuel' || S.trip) return;
     let r = d; if (error) { try { r = await error.context.json(); } catch { r = null; } }
     if (!r || r.error) {
@@ -824,6 +825,7 @@ async function renderFuel() {
         : e === 'country' ? `Für ${esc(LANDNAME[r.country] || 'dieses Land')} gibt es noch keine Tankpreise. Bisher gehen Deutschland, Frankreich, Spanien und Italien.`
         : e === 'nokey' ? 'Die Tankpreise für Deutschland sind noch nicht eingerichtet.'
         : e === 'source' ? 'Der Preisdienst dieses Landes antwortet gerade nicht. Versuch es gleich nochmal.'
+        : e === 'timeout' ? 'Die Suche dauert zu lange. Versuch es gleich nochmal.'
         : 'Gerade keine Preise. Bist du online? Versuch es gleich nochmal.');
     }
     data = r; store.set(key, { t: Date.now(), d: r }); draw();
