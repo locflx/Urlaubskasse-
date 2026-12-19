@@ -24,7 +24,7 @@ const store = {
 
 const CATS = [['essen','Essen & Trinken','🍽'],['unterkunft','Unterkunft','🏠'],['transport','Transport','🚗'],['einkauf','Einkauf','🛒'],['aktivitaet','Aktivitäten','🎟'],['sonst','Sonstiges','•']];
 const catName = k => (CATS.find(c => c[0] === k) || CATS[5])[1];
-const CURS = ['EUR','USD','GBP','CHF','TRY','THB','HRK','PLN','CZK','HUF','SEK','NOK','DKK','JPY','AUD','CAD','MXN','BRL','ZAR','IDR','INR','CNY','KRW','SGD','NZD','ILS','RON','BGN','ISK','PHP','MYR','HKD'];
+const CURS = ['EUR','USD','GBP','CHF','TRY','THB','PLN','CZK','HUF','SEK','NOK','DKK','JPY','AUD','CAD','MXN','BRL','ZAR','IDR','INR','CNY','KRW','SGD','NZD','ILS','RON','ISK','PHP','MYR','HKD'];
 
 let toastTimer;
 function toast(msg, actionLabel, action) {
