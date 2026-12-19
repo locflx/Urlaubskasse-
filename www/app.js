@@ -665,18 +665,38 @@ async function deleteExpense(x) {
 }
 
 // ---------- Wechselkurse (EZB-Referenzkurse ueber Frankfurter, offline zwischengespeichert) ----------
-async function getRates(base, date) {
-  const key = `rates:${base}:${date || 'latest'}`;
-  const cached = store.get(key, null);
-  if (cached && (date || Date.now() - cached.t < 6 * 3600e3)) return cached;
-  try {
-    const r = await fetch(`${C.ratesApi}/${date && date < today() ? date : 'latest'}?from=${base}`);
+// Kursquellen der Reihe nach: EZB-Referenzkurse (Frankfurter), dann eine freie Ersatzquelle
+const RATE_SOURCES = [
+  async (base, d) => {
+    const r = await fetch(`https://api.frankfurter.dev/v1/${d || 'latest'}?base=${base}`);
     if (!r.ok) throw new Error(r.status);
-    const j = await r.json();
-    const v = { t: Date.now(), date: j.date, rates: { ...j.rates, [base]: 1 } };
-    store.set(key, v);
-    return v;
-  } catch { return cached || store.get(`rates:${base}:latest`, null); }
+    const j = await r.json(); if (!j.rates) throw new Error('rates');
+    return { date: j.date, rates: j.rates };
+  },
+  async (base, d) => {
+    const b = base.toLowerCase(), tag = d || 'latest';
+    let r = await fetch(`https://cdn.jsdelivr.net/npm/@fawazahmed0/currency-api@${tag}/v1/currencies/${b}.min.json`).catch(() => null);
+    if (!r || !r.ok) r = await fetch(`https://${tag}.currency-api.pages.dev/v1/currencies/${b}.min.json`);
+    if (!r.ok) throw new Error(r.status);
+    const j = await r.json(); const raw = j[b]; if (!raw) throw new Error('rates');
+    const rates = {}; for (const c of CURS) if (raw[c.toLowerCase()]) rates[c] = raw[c.toLowerCase()];
+    return { date: j.date, rates };
+  }
+];
+async function getRates(base, date) {
+  const d = date && date < today() ? date : null;
+  const key = `rates:${base}:${d || 'latest'}`;
+  const cached = store.get(key, null);
+  if (cached && (d || Date.now() - cached.t < 3 * 3600e3)) return cached;
+  for (const src of RATE_SOURCES) {
+    try {
+      const j = await src(base, d);
+      const v = { t: Date.now(), date: j.date, rates: { ...j.rates, [base]: 1 } };
+      store.set(key, v);
+      return v;
+    } catch {}
+  }
+  return cached || store.get(`rates:${base}:latest`, null);
 }
 async function getRate(base, to, date) { const r = await getRates(base, date); return r?.rates?.[to] || null; }
 
