@@ -221,7 +221,7 @@ function balances() {
   return { bal, spent };
 }
 function split(cents, shares) {
-  const ent = Object.entries(shares || {}).filter(([, n]) => n > 0).sort(([a], [b]) => a < b ? -1 : 1);
+  const ent = Object.entries(shares || {}).filter(([k, n]) => k[0] !== '_' && n > 0).sort(([a], [b]) => a < b ? -1 : 1);
   const total = ent.reduce((s, [, n]) => s + Number(n), 0);
   if (!total) return [];
   let rest = cents;
@@ -258,7 +258,7 @@ function renderTrip() {
       ${S.exps.length > 6 ? `<input id="q" type="search" placeholder="Suchen" value="${esc(S.q)}" style="margin-bottom:12px">` : ''}
       ${rows.length ? `<div class="card list">${rows.map(x => x.kind === 'pay' ? `
         <div class="item" data-e="${esc(x.id)}"><span class="dot" style="background:var(--ok)">⇄</span><div class="grow"><b>${esc(person(x.payer).name)} → ${esc(person(x.to_person).name)}</b><div class="muted small">Ausgleich · ${fmtDate(x.spent_on)}</div></div><span class="amt">${fmt(x.base_cents, cur)}</span></div>` : `
-        <div class="item" data-e="${esc(x.id)}">${dot(person(x.payer).name, x.payer)}<div class="grow"><b>${esc(x.title || catName(x.category))}</b><div class="muted small">${esc(person(x.payer).name)} hat bezahlt · ${fmtDate(x.spent_on)}${x.currency !== cur ? ` · ${fmtNum(x.amount)} ${esc(x.currency)}` : ''}</div></div><span class="amt">${fmt(x.base_cents, cur)}</span></div>`).join('')}</div>`
+        <div class="item" data-e="${esc(x.id)}">${dot(person(x.payer).name, x.payer)}<div class="grow"><b>${esc(x.title || catName(x.category))}</b><div class="muted small">${esc(person(x.payer).name)} hat bezahlt · ${fmtDate(x.spent_on)}${x.shares && x.shares._m === 'x' ? ' · einzeln' : ''}${x.currency !== cur ? ` · ${fmtNum(x.amount)} ${esc(x.currency)}` : ''}</div></div><span class="amt">${fmt(x.base_cents, cur)}</span></div>`).join('')}</div>`
       : `<div class="card center pad"><p><b>${S.exps.length ? 'Nichts gefunden.' : 'Noch keine Ausgaben.'}</b></p>${S.exps.length ? '' : '<p class="muted">Tipp unten rechts auf das Plus, um die erste einzutragen.</p>'}</div>`}`;
   } else if (S.tripTab === 'settle') {
     const max = Math.max(1, ...Object.values(bal).map(Math.abs));
@@ -377,8 +377,10 @@ function expenseSheet(x) {
     payer: x ? x.payer : (mine ? mine.id : S.people[0]?.id),
     shares: x ? { ...x.shares } : Object.fromEntries(S.people.map(p => [p.id, 1])),
     currency: x ? x.currency : (store.get('lastCur:' + t.id, cur)),
-    rate: x ? Number(x.rate) : 1, rateTouched: !!x
+    rate: x ? Number(x.rate) : 1, rateTouched: !!x,
+    mode: x && x.shares && x.shares._m === 'x' ? 'exact' : 'equal', ex: {}
   };
+  if (st.mode === 'exact') { for (const [k, v] of Object.entries(x.shares)) if (k[0] !== '_' && v > 0) st.ex[k] = fmtNum(v / 100); st.shares = Object.fromEntries(S.people.map(p => [p.id, 1])); }
   const card = openSheet(`
     <h3>${x ? 'Ausgabe bearbeiten' : 'Neue Ausgabe'}</h3>
     <form id="ef">
@@ -388,9 +390,18 @@ function expenseSheet(x) {
       <div id="eRateBox" hidden><label for="eRate">Kurs: 1 ${esc(cur)} = … <span id="eCurName"></span></label><input id="eRate" inputmode="decimal"><div class="muted small" id="eConv"></div></div>
       <label for="eTitle">Wofür?</label><input id="eTitle" maxlength="120" placeholder="z. B. Abendessen" value="${esc(x ? x.title : '')}">
       <label>Wer hat bezahlt?</label><div class="chips" id="ePayer"></div>
-      <label>Für wen? <span class="muted small">(Plus heißt: zählt doppelt, z. B. für ein Paar)</span></label>
-      <div class="chips" id="eShares"></div>
-      <div class="row" style="margin-top:8px"><button type="button" class="btn sm alt" id="eAll">Alle</button><button type="button" class="btn sm alt" id="eNone">Keiner</button><span class="muted small grow" id="ePer"></span></div>
+      <label>Für wen?</label>
+      <div class="seg" id="eMode" style="margin-bottom:10px"><button type="button" data-m="equal">Gleich aufteilen</button><button type="button" data-m="exact">Einzelne Beträge</button></div>
+      <div id="eEqual">
+        <p class="muted small" style="margin:0 0 8px">Tipp auf einen Namen, um ihn rauszunehmen. Plus heißt: zählt doppelt, z. B. für ein Paar.</p>
+        <div class="chips" id="eShares"></div>
+        <div class="row" style="margin-top:8px"><button type="button" class="btn sm alt" id="eAll">Alle</button><button type="button" class="btn sm alt" id="eNone">Keiner</button><span class="muted small grow" id="ePer"></span></div>
+      </div>
+      <div id="eExact" hidden>
+        <p class="muted small" style="margin:0 0 8px">Trag ein, was jeder hatte. Wer nichts hatte, bleibt leer.</p>
+        <div id="eExList"></div>
+        <div class="card" style="margin:10px 0 0;padding:10px 12px"><div class="row"><span class="grow" id="eRest"></span><button type="button" class="btn sm alt" id="eSpread">Rest gleich verteilen</button></div></div>
+      </div>
       <div class="grid2"><div><label for="eCat">Kategorie</label><select id="eCat">${CATS.map(c => `<option value="${c[0]}"${(x ? x.category : 'essen') === c[0] ? ' selected' : ''}>${c[1]}</option>`).join('')}</select></div>
       <div><label for="eDate">Datum</label><input id="eDate" type="date" value="${x ? x.spent_on : today()}"></div></div>
       <div id="eErr" class="err"></div>
@@ -409,6 +420,25 @@ function expenseSheet(x) {
     q('#ePer').textContent = c && tot ? `${fmt(Math.round(c / tot), cur)} pro Anteil` : '';
     q('#eConv').textContent = c && st.currency !== cur ? `= ${fmt(c, cur)}` : '';
   };
+  const exCents = () => Object.fromEntries(Object.entries(st.ex).map(([k, v]) => [k, Math.round((parseNum(v) || 0) * 100)]).filter(([, c]) => c > 0));
+  const restCents = () => { const a = parseNum(q('#eAmt').value); const tot = Math.round((a > 0 ? a : 0) * 100); return tot - Object.values(exCents()).reduce((s, c) => s + c, 0); };
+  const updateRest = () => {
+    const r = restCents(), el = q('#eRest');
+    el.className = 'grow ' + (r === 0 ? 'pos' : 'neg');
+    el.textContent = r === 0 ? 'Passt genau' : r > 0 ? `Noch offen: ${fmtNum(r / 100)} ${st.currency}` : `${fmtNum(-r / 100)} ${st.currency} zu viel`;
+    q('#eSpread').hidden = r <= 0;
+    if (r === 0) q('#eErr').textContent = '';
+  };
+  const drawExact = () => {
+    q('#eExList').innerHTML = S.people.map(p => `<div class="row" style="padding:4px 0"><span class="grow"><b>${esc(p.name)}</b></span><input data-ex="${esc(p.id)}" inputmode="decimal" placeholder="0,00" value="${esc(st.ex[p.id] || '')}" style="width:120px;text-align:right"><span class="muted small" style="width:36px">${esc(st.currency)}</span></div>`).join('');
+    updateRest();
+  };
+  const setMode = m => {
+    st.mode = m;
+    q('#eMode').querySelectorAll('button').forEach(b => b.classList.toggle('on', b.dataset.m === m));
+    q('#eEqual').hidden = m !== 'equal'; q('#eExact').hidden = m !== 'exact';
+    if (m === 'exact') drawExact();
+  };
   const showRate = async (fetchIt) => {
     q('#eRateBox').hidden = st.currency === cur;
     q('#eCurName').textContent = st.currency;
@@ -419,7 +449,16 @@ function expenseSheet(x) {
     q('#eRate').value = st.currency === cur ? '' : fmtNum(st.rate, 4);
     updatePer();
   };
-  drawPayer(); drawShares(); showRate(!x);
+  drawPayer(); drawShares(); setMode(st.mode); showRate(!x);
+  q('#eMode').onclick = e => { const b = e.target.closest('[data-m]'); if (b) setMode(b.dataset.m); };
+  q('#eExList').oninput = e => { const i = e.target.closest('[data-ex]'); if (i) { st.ex[i.dataset.ex] = i.value; updateRest(); } };
+  q('#eSpread').onclick = () => {
+    const r = restCents(); if (r <= 0) return;
+    let ids = Object.keys(exCents()); if (!ids.length) ids = S.people.map(p => p.id);
+    const cur0 = exCents(), each = Math.floor(r / ids.length); let extra = r - each * ids.length;
+    ids.forEach(id => { const v = (cur0[id] || 0) + each + (extra-- > 0 ? 1 : 0); st.ex[id] = fmtNum(v / 100); });
+    drawExact();
+  };
   q('#ePayer').onclick = e => { const b = e.target.closest('[data-pay]'); if (b) { st.payer = b.dataset.pay; drawPayer(); } };
   q('#eShares').onclick = e => {
     const tog = e.target.closest('[data-tog]'), inc = e.target.closest('[data-inc]');
@@ -429,16 +468,18 @@ function expenseSheet(x) {
   };
   q('#eAll').onclick = () => { S.people.forEach(p => st.shares[p.id] = st.shares[p.id] || 1); drawShares(); };
   q('#eNone').onclick = () => { st.shares = {}; drawShares(); };
-  q('#eAmt').oninput = updatePer;
-  q('#eCur').onchange = () => { st.currency = q('#eCur').value; st.rateTouched = false; showRate(true); };
+  q('#eAmt').oninput = () => { updatePer(); if (st.mode === 'exact') updateRest(); };
+  q('#eCur').onchange = () => { st.currency = q('#eCur').value; st.rateTouched = false; showRate(true); if (st.mode === 'exact') drawExact(); };
   q('#eRate').oninput = () => { const r = parseNum(q('#eRate').value); if (r > 0) { st.rate = r; st.rateTouched = true; } updatePer(); };
   q('#eDate').onchange = () => { if (st.currency !== cur && !st.rateTouched) showRate(true); };
   if (!x) q('#eAmt').focus();
   q('#ef').onsubmit = async e => {
     e.preventDefault();
     const amount = parseNum(q('#eAmt').value), c = baseCents();
-    const shares = Object.fromEntries(Object.entries(st.shares).filter(([, n]) => n > 0));
-    const err = !(amount > 0) ? 'Bitte einen Betrag eingeben.' : !st.payer ? 'Wer hat bezahlt?' : !Object.keys(shares).length ? 'Für wen war es? Wähl mindestens eine Person.' : !c ? 'Kurs prüfen.' : '';
+    const exact = st.mode === 'exact';
+    const shares = exact ? { _m: 'x', ...exCents() } : Object.fromEntries(Object.entries(st.shares).filter(([, n]) => n > 0));
+    const count = Object.keys(shares).filter(k => k[0] !== '_').length, rest = exact ? restCents() : 0;
+    const err = !(amount > 0) ? 'Bitte einen Betrag eingeben.' : !st.payer ? 'Wer hat bezahlt?' : !count ? (exact ? 'Trag bei mindestens einer Person einen Betrag ein.' : 'Für wen war es? Wähl mindestens eine Person.') : rest > 0 ? `Es sind noch ${fmtNum(rest / 100)} ${st.currency} offen. Tipp auf „Rest gleich verteilen“ oder trag sie ein.` : rest < 0 ? `Die Beträge sind ${fmtNum(-rest / 100)} ${st.currency} mehr als die Rechnung.` : !c ? 'Kurs prüfen.' : '';
     if (err) { q('#eErr').textContent = err; return; }
     const btn = e.target.querySelector('.btn[class="btn block"]') || e.target.querySelector('button:last-child'); btn.disabled = true;
     const row = { trip_id: t.id, kind: 'exp', title: q('#eTitle').value.trim(), amount: Math.round(amount * 100) / 100, currency: st.currency, rate: st.currency === cur ? 1 : st.rate, base_cents: c, payer: st.payer, to_person: null, shares, category: q('#eCat').value, spent_on: q('#eDate').value || today(), updated_at: new Date().toISOString() };
@@ -525,7 +566,7 @@ function renderMore() {
     <h2>Bald dabei</h2>
     <div class="card"><p style="margin-top:0"><b>Finanzen</b></p><p class="muted" style="margin-bottom:0">Watchlist mit Aktienkursen und eigene Investmentideen, privat für dich. Kommt in einer der nächsten Versionen.</p></div>
     <button class="btn alt block" id="logout">Abmelden</button>
-    <p class="muted small center" style="margin-top:20px">Urlaubskasse · Version 0.2</p>`;
+    <p class="muted small center" style="margin-top:20px">Urlaubskasse · Version 0.3</p>`;
   $('#nameF').onsubmit = async e => {
     e.preventDefault();
     const { data, error } = await sb.auth.updateUser({ data: { name: $('#nm').value.trim() } });
