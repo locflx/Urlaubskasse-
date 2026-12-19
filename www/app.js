@@ -293,10 +293,6 @@ function renderTrip() {
       <div class="card">${minePart.length ? minePart.map(([x, i]) => row(x, i, isMe(x.from) ? `Du schuldest <b>${esc(person(x.to).name)}</b>` : `<b>${esc(person(x.from).name)}</b> schuldet dir`)).join('') : '<p class="center muted">Du bist mit allen quitt.</p>'}</div>` : ''}
       ${!mine && rest.length ? `<h2>Wer schuldet wem</h2><div class="card">${rest.map(([x, i]) => row(x, i, `<b>${esc(person(x.from).name)}</b> <span class="muted">schuldet</span> <b>${esc(person(x.to).name)}</b>`)).join('')}</div>` : ''}
       <p class="muted small">Tipp auf einen Betrag, um zu sehen, woraus er besteht. „Erledigt“ tippen, wenn das Geld geflossen ist.</p>
-      <details class="more card"><summary>Pro Person</summary>
-      <div class="list" style="margin-top:4px">${S.people.map(p => { const lines = tr.filter(x => x.from === p.id || x.to === p.id).map(x => x.from === p.id ? `<div class="neg">schuldet ${esc(person(x.to).name)} ${fmt(x.cents, cur)}</div>` : `<div class="pos">bekommt von ${esc(person(x.from).name)} ${fmt(x.cents, cur)}</div>`).join(''); return `
-        <div class="item" data-who="${esc(p.id)}" style="align-items:flex-start">${dot(p.name, p.id)}<div class="grow"><b>${esc(p.name)}</b><div class="small">${lines || '<span class="muted">mit allen quitt</span>'}</div></div><span class="muted">›</span></div>`; }).join('')}</div></details>
-      ${mine && rest.length ? `<details class="more card"><summary>Zwischen den anderen <span class="muted small">(${rest.length})</span></summary><div style="margin-top:4px">${rest.map(([x, i]) => row(x, i, `<b>${esc(person(x.from).name)}</b> <span class="muted">schuldet</span> <b>${esc(person(x.to).name)}</b>`)).join('')}</div></details>` : ''}
       <details class="more card"><summary>Wer hat wie viel verbraucht</summary><div style="margin-top:8px">${S.people.map(p => `<div class="row" style="padding:6px 0"><span class="grow">${esc(p.name)}</span><span class="amt">${fmt(spent[p.id] || 0, cur)}</span></div>`).join('')}
       <div class="row" style="padding:10px 0 0;border-top:1px solid var(--line);margin-top:6px"><b class="grow">Gesamt</b><b class="amt">${fmt(total, cur)}</b></div></div></details>
       <button class="btn alt block" id="copySum">Abrechnung als Text kopieren</button>`;
@@ -479,6 +475,7 @@ function leaveSheet() {
 function expenseSheet(x) {
   const t = S.trip, cur = t.currency, mine = me();
   if (x && x.kind === 'pay') return paymentSheet(x);
+  if (x && !isOwn(x)) return viewSheet(x);
   const st = {
     payer: x ? x.payer : (mine ? mine.id : S.people[0]?.id),
     shares: x ? { ...x.shares } : Object.fromEntries(S.people.map(p => [p.id, 1])),
@@ -520,7 +517,8 @@ function expenseSheet(x) {
     </form>
     ${x ? '<button class="btn danger block" id="eDel" style="margin-top:10px">Löschen</button>' : ''}`);
   const q = s => card.querySelector(s);
-  const drawPayer = () => q('#ePayer').innerHTML = S.people.map(p => `<span class="chip ${st.payer === p.id ? 'on' : ''}"><button type="button" data-pay="${esc(p.id)}">${esc(p.name)}</button></span>`).join('');
+  // Als Zahler: nur du selbst oder Leute, die die App (noch) nicht haben
+  const drawPayer = () => q('#ePayer').innerHTML = S.people.filter(p => !p.user_id || p.user_id === S.user.id || p.id === st.payer).map(p => `<span class="chip ${st.payer === p.id ? 'on' : ''}"><button type="button" data-pay="${esc(p.id)}">${esc(p.name)}</button></span>`).join('');
   const weighted = Object.entries(st.shares).some(([k, n]) => k[0] !== '_' && n > 1);
   const drawShares = () => {
     q('#eShares').innerHTML = S.people.map(p => { const n = st.shares[p.id] || 0; return `<span class="chip ${n ? 'on' : ''}"><button type="button" data-tog="${esc(p.id)}">${esc(p.name)}${n > 1 ? ` <span class="n">×${n}</span>` : ''}</button>${n && weighted ? `<button type="button" class="pm" data-inc="${esc(p.id)}" aria-label="Anteil von ${esc(p.name)} erhöhen">+</button>` : ''}</span>`; }).join('');
@@ -660,11 +658,29 @@ async function showReceipt(path) {
   document.body.append(ov);
 }
 
+// Nur wer etwas eingetragen hat, darf es ändern oder löschen (gilt auch in der Datenbank)
+const isOwn = x => !!(x && S.user && x.created_by === S.user.id);
+const authorName = x => { const p = S.people.find(o => o.user_id && o.user_id === x.created_by); return p ? p.name : 'jemand anderes'; };
+
 function paymentSheet(x) {
   const cur = S.trip.currency;
   const card = openSheet(`<h3>Ausgleich</h3><p><b>${esc(person(x.payer).name)}</b> hat <b>${fmt(x.base_cents, cur)}</b> an <b>${esc(person(x.to_person).name)}</b> gezahlt (${fmtDate(x.spent_on)}).</p>
-    <button class="btn danger block" id="pDel">Ausgleich löschen</button>`);
-  card.querySelector('#pDel').onclick = () => deleteExpense(x);
+    ${isOwn(x) ? '<button class="btn danger block" id="pDel">Ausgleich löschen</button>' : `<p class="muted small">Eingetragen von ${esc(authorName(x))}. Nur ${esc(authorName(x))} kann das löschen.</p>`}`);
+  card.querySelector('#pDel') && (card.querySelector('#pDel').onclick = () => deleteExpense(x));
+}
+
+function viewSheet(x) {
+  const cur = S.trip.currency, mine = me();
+  const ids = S.people.filter(p => shareOf(x, p.id) > 0);
+  const card = openSheet(`<h3>${esc(x.title || catName(x.category))}</h3>
+    <div class="big-amount" style="font-size:30px">${fmt(x.base_cents, cur)}</div>
+    ${x.currency !== cur ? `<div class="muted small">${fmtNum(x.amount)} ${esc(x.currency)} · Kurs 1 ${esc(cur)} = ${fmtNum(Number(x.rate), 4)} ${esc(x.currency)}</div>` : ''}
+    <p style="margin:10px 0 4px"><b>${esc(person(x.payer).name)}</b> hat bezahlt · ${fmtDate(x.spent_on)} · ${esc(catName(x.category))}</p>
+    <h2 style="margin-top:14px">Aufteilung</h2>
+    <div class="card list" style="padding:4px 12px">${ids.map(p => `<div class="row" style="padding:8px 0"><span class="grow">${mine && p.id === mine.id ? '<b>Du</b>' : esc(p.name)}</span><span class="amt">${fmt(shareOf(x, p.id), cur)}</span></div>`).join('')}</div>
+    ${x.receipt ? '<button class="btn alt block" id="vR">Beleg ansehen</button>' : ''}
+    <p class="muted small center" style="margin-top:12px">Eingetragen von ${esc(authorName(x))}. Nur ${esc(authorName(x))} kann diese Ausgabe ändern.</p>`);
+  card.querySelector('#vR') && (card.querySelector('#vR').onclick = () => showReceipt(x.receipt));
 }
 
 async function deleteExpense(x) {
