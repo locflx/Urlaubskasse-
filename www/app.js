@@ -24,6 +24,8 @@ const store = {
 
 const CATS = [['essen','Essen & Trinken','🍽'],['unterkunft','Unterkunft','🏠'],['transport','Transport','🚗'],['einkauf','Einkauf','🛒'],['aktivitaet','Aktivitäten','🎟'],['sonst','Sonstiges','•']];
 const catName = k => (CATS.find(c => c[0] === k) || CATS[5])[1];
+const LAND = {EUR:'Europa',USD:'USA',GBP:'Großbritannien',CHF:'Schweiz',TRY:'Türkei',THB:'Thailand',PLN:'Polen',CZK:'Tschechien',HUF:'Ungarn',SEK:'Schweden',NOK:'Norwegen',DKK:'Dänemark',JPY:'Japan',AUD:'Australien',CAD:'Kanada',MXN:'Mexiko',BRL:'Brasilien',ZAR:'Südafrika',IDR:'Indonesien',INR:'Indien',CNY:'China',KRW:'Südkorea',SGD:'Singapur',NZD:'Neuseeland',ILS:'Israel',RON:'Rumänien',ISK:'Island',PHP:'Philippinen',MYR:'Malaysia',HKD:'Hongkong'};
+const curOpt = (c, sel) => `<option value="${c}"${sel ? ' selected' : ''}>${c}${LAND[c] ? ' · ' + LAND[c] : ''}</option>`;
 const CURS = ['EUR','USD','GBP','CHF','TRY','THB','PLN','CZK','HUF','SEK','NOK','DKK','JPY','AUD','CAD','MXN','BRL','ZAR','IDR','INR','CNY','KRW','SGD','NZD','ILS','RON','ISK','PHP','MYR','HKD'];
 
 let toastTimer;
@@ -130,7 +132,7 @@ function newTripSheet() {
     <form id="ntForm">
       <label for="ntName">Name der Reise</label><input id="ntName" required maxlength="80" placeholder="z. B. Kroatien 2027">
       <label for="ntCur">Währung, in der abgerechnet wird</label>
-      <select id="ntCur">${CURS.map(c => `<option${c==='EUR'?' selected':''}>${c}</option>`).join('')}</select>
+      <select id="ntCur">${CURS.map(c => curOpt(c, c === 'EUR')).join('')}</select>
       <label for="ntMe">Dein Name in dieser Reise</label><input id="ntMe" required maxlength="40" value="${esc(myName())}">
       <label for="ntOthers">Wer kommt noch mit? (ein Name pro Zeile)</label>
       <textarea id="ntOthers" rows="4" placeholder="Ali&#10;Sara&#10;Jonas"></textarea>
@@ -404,24 +406,24 @@ function personSheet(pid, view0, otherId) {
       for (const x of S.exps) {
         const c = Number(x.base_cents);
         if (x.kind === 'pay') {
-          if (x.payer === B && x.to_person === A) list.push({ title: 'Ausgleich', date: x.spent_on, text: `${esc(Name(B))} ${hat(B)} ${fmt(c, cur)} an ${esc(dat(A))} gezahlt`, v: -c });
-          else if (x.payer === A && x.to_person === B) list.push({ title: 'Ausgleich', date: x.spent_on, text: `${esc(Name(A))} ${hat(A)} ${fmt(c, cur)} an ${esc(dat(B))} gezahlt`, v: c });
+          if (x.payer === B && x.to_person === A) list.push({ g: 'P', title: 'Ausgleich', date: x.spent_on, text: `${esc(Name(B))} ${hat(B)} ${fmt(c, cur)} an ${esc(dat(A))} gezahlt`, v: -c });
+          else if (x.payer === A && x.to_person === B) list.push({ g: 'P', title: 'Ausgleich', date: x.spent_on, text: `${esc(Name(A))} ${hat(A)} ${fmt(c, cur)} an ${esc(dat(B))} gezahlt`, v: c });
           continue;
         }
-        if (x.payer === A) { const sh = shareOf(x, B); if (sh) list.push({ title: x.title || catName(x.category), date: x.spent_on, text: `${esc(Name(A))} ${hat(A)} bezahlt, ${esc(anteil(B))}: ${fmt(sh, cur)}`, v: sh }); }
-        else if (x.payer === B) { const sh = shareOf(x, A); if (sh) list.push({ title: x.title || catName(x.category), date: x.spent_on, text: `${esc(Name(B))} ${hat(B)} bezahlt, ${esc(anteil(A))}: ${fmt(sh, cur)}`, v: -sh }); }
+        if (x.payer === A) { const sh = shareOf(x, B); if (sh) list.push({ g: 'A', title: x.title || catName(x.category), date: x.spent_on, text: `${esc(anteil(B))}: ${fmt(sh, cur)}`, v: sh }); }
+        else if (x.payer === B) { const sh = shareOf(x, A); if (sh) list.push({ g: 'B', title: x.title || catName(x.category), date: x.spent_on, text: `${esc(anteil(A))}: ${fmt(sh, cur)}`, v: -sh }); }
       }
       list.forEach(r => sum += r.v);
       const owe = id => isMe(id) ? 'schuldest' : 'schuldet';
       const who = sum > 0 ? `${esc(Name(B))} ${owe(B)} ${esc(dat(A))}` : sum < 0 ? `${esc(Name(A))} ${owe(A)} ${esc(dat(B))}` : 'Zwischen euch ist alles ausgeglichen';
       body = `<label for="psOther" style="margin-top:0">Zwischen ${esc(isMe(pid) ? 'dir' : p.name)} und</label>
         <select id="psOther">${others.map(o => `<option value="${esc(o.id)}"${o.id === other ? ' selected' : ''}>${esc(isMe(o.id) ? 'dir' : o.name)}</option>`).join('')}</select>
-        <div style="height:10px"></div>` + rows(list) +
+        <div style="height:10px"></div>` + (list.length ? [['A', `${esc(Name(A))} ${hat(A)} bezahlt`], ['B', `${esc(Name(B))} ${hat(B)} bezahlt`], ['P', 'Schon ausgeglichen']].map(([g, h]) => { const l = list.filter(r => r.g === g); if (!l.length) return ''; const t = l.reduce((s2, r) => s2 + r.v, 0); return `<div class="row" style="margin:12px 2px 6px"><b class="grow">${h}</b><span class="muted small">${g === 'A' ? `${esc(name(B) === 'du' ? 'du' : person(B).name)} ${owe(B)} ${esc(dat(A))}` : g === 'B' ? `${esc(name(A) === 'du' ? 'du' : person(A).name)} ${owe(A)} ${esc(dat(B))}` : 'zusammen'} <b>${fmt(Math.abs(t), cur)}</b></span></div>` + rows(l); }).join('') : rows(list)) +
         `<div class="card row"><b class="grow">${who}</b><b class="amt ${sum > 0 ? 'pos' : sum < 0 ? 'neg' : ''}">${sum ? fmt(Math.abs(sum), cur) : ''}</b></div>
 `;
     }
     const card = openSheet(`<h3>${esc(p.name)}</h3>
-      ${others.length ? `<div class="seg"><button data-v="over" class="${mode === 'over' ? 'on' : ''}">Übersicht</button><button data-v="pair" class="${mode === 'pair' ? 'on' : ''}">Zu zweit</button><button data-v="all" class="${mode === 'all' ? 'on' : ''}">Alle Posten</button></div>` : ''}
+      ${others.length ? `<div class="seg"><button data-v="over" class="${mode === 'over' ? 'on' : ''}">Übersicht</button><button data-v="pair" class="${mode === 'pair' ? 'on' : ''}">${mine && pid !== mine.id ? 'Du &amp; ' + esc(p.name) : 'Mit einer Person'}</button><button data-v="all" class="${mode === 'all' ? 'on' : ''}">Alle Posten</button></div>` : ''}
       ${body}
       <button class="btn alt block" id="psEdit" style="margin-top:6px">Namen bearbeiten</button>`);
     card.querySelectorAll('[data-v]').forEach(b => b.onclick = () => { mode = b.dataset.v; draw(); });
@@ -716,10 +718,13 @@ async function renderFx() {
   view.innerHTML = `
     <div class="card">
       <label for="fxAmt">Betrag</label><input id="fxAmt" class="big-amount" inputmode="decimal" value="${esc(st.amt)}">
-      <div class="row" style="margin-top:10px">
-        <select id="fxFrom" class="grow">${CURS.map(c => `<option${c === st.from ? ' selected' : ''}>${c}</option>`).join('')}</select>
-        <button class="btn alt sm" id="fxSwap" aria-label="Tauschen">⇄</button>
-        <select id="fxTo" class="grow">${CURS.map(c => `<option${c === st.to ? ' selected' : ''}>${c}</option>`).join('')}</select>
+      <label for="fxFrom">Von</label>
+      <div class="row">
+        <select id="fxFrom" class="grow">${CURS.map(c => curOpt(c, c === st.from)).join('')}</select>
+        <button class="btn alt sm" id="fxSwap" aria-label="Tauschen">⇅</button></div>
+      <label for="fxTo">Nach</label>
+      <div class="row">
+        <select id="fxTo" class="grow">${CURS.map(c => curOpt(c, c === st.to)).join('')}</select>
       </div>
     </div>
     <div class="hero center"><div class="big" id="fxOut">…</div><div class="muted small" id="fxInfo"></div></div>
