@@ -269,16 +269,15 @@ function renderTrip() {
       <div class="card">${tr.length ? tr.map((x, i) => `
         <div class="transfer"><div class="grow" data-pair="${esc(x.from)}|${esc(x.to)}" style="cursor:pointer"><b>${esc(person(x.from).name)}</b> <span class="muted">zahlt an</span> <b>${esc(person(x.to).name)}</b><div class="big-amount" style="font-size:22px">${fmt(x.cents, cur)}</div></div>
         <button class="btn sm" data-paid="${i}">Erledigt</button></div>`).join('') : '<p class="center muted">Alles ausgeglichen. Niemand schuldet jemandem etwas.</p>'}</div>
-      <p class="muted small">Das sind so wenige Überweisungen wie möglich. Tipp auf „Erledigt“, wenn das Geld geflossen ist.</p>
+      <p class="muted small">Tipp auf „Erledigt“, wenn das Geld geflossen ist.</p>
       <h2>Kontostand pro Person</h2>
-      <p class="muted small" style="margin-top:-4px">Tipp auf einen Namen, um jeden einzelnen Posten zu sehen.</p>
+      <p class="muted small" style="margin-top:-4px">Tipp auf einen Namen für alle Einzelheiten.</p>
       <div class="card">${S.people.map(p => { const v = bal[p.id] || 0, w = Math.abs(v) / max * 50; return `
         <div class="bal" data-who="${esc(p.id)}" style="cursor:pointer"><b style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${esc(p.name)}</b>
         <div class="bar"><i style="${v >= 0 ? `left:50%;width:${w}%;background:var(--ok)` : `right:50%;width:${w}%;background:var(--bad)`}"></i></div>
         <span class="amt ${v > 0 ? 'pos' : v < 0 ? 'neg' : 'muted'}">${v > 0 ? '+' : ''}${fmt(v, cur)} <span class="muted">›</span></span></div>`; }).join('')}</div>
-      <h2>Wer hat wie viel verbraucht</h2>
-      <div class="card">${S.people.map(p => `<div class="row" style="padding:6px 0"><span class="grow">${esc(p.name)}</span><span class="amt">${fmt(spent[p.id] || 0, cur)}</span></div>`).join('')}
-      <div class="row" style="padding:10px 0 0;border-top:1px solid var(--line);margin-top:6px"><b class="grow">Gesamt</b><b class="amt">${fmt(total, cur)}</b></div></div>
+      <details class="more card"><summary>Wer hat wie viel verbraucht</summary><div style="margin-top:8px">${S.people.map(p => `<div class="row" style="padding:6px 0"><span class="grow">${esc(p.name)}</span><span class="amt">${fmt(spent[p.id] || 0, cur)}</span></div>`).join('')}
+      <div class="row" style="padding:10px 0 0;border-top:1px solid var(--line);margin-top:6px"><b class="grow">Gesamt</b><b class="amt">${fmt(total, cur)}</b></div></div></details>
       <button class="btn alt block" id="copySum">Abrechnung als Text kopieren</button>`;
     view._transfers = tr;
   } else {
@@ -370,7 +369,7 @@ function personSheet(pid, view0, otherId) {
       list.forEach(r => sum += r.v);
       list.reverse();
       body = rows(list) + `<div class="card row"><b class="grow">${sum > 0 ? esc(p.name) + ' bekommt' : sum < 0 ? esc(p.name) + ' schuldet' : 'Ausgeglichen'}</b><b class="amt ${sum > 0 ? 'pos' : sum < 0 ? 'neg' : ''}">${fmt(Math.abs(sum), cur)}</b></div>
-        <p class="muted small">Plus heißt: Hat mehr bezahlt, als auf ${esc(p.name)} entfällt. Minus heißt: Hat weniger bezahlt.</p>`;
+`;
     } else {
       // Immer aus deiner Sicht, wenn du beteiligt bist: positiv = B schuldet A
       const A = mine && other === mine.id ? other : pid, B = A === pid ? other : pid;
@@ -397,7 +396,7 @@ function personSheet(pid, view0, otherId) {
         <select id="psOther">${others.map(o => `<option value="${esc(o.id)}"${o.id === other ? ' selected' : ''}>${esc(isMe(o.id) ? 'dir' : o.name)}</option>`).join('')}</select>
         <div style="height:10px"></div>` + rows(list) +
         `<div class="card row"><b class="grow">${who}</b><b class="amt ${sum > 0 ? 'pos' : sum < 0 ? 'neg' : ''}">${sum ? fmt(Math.abs(sum), cur) : ''}</b></div>
-        <p class="muted small">Plus heißt: ${esc(name(B))} ${owe(B)} ${esc(dat(A))} etwas. Minus heißt: umgekehrt. Die Abrechnung „Wer zahlt wem“ fasst alle zusammen, damit es weniger Überweisungen werden. Deshalb kann die Überweisung dort anders aussehen als hier.</p>`;
+        <p class="muted small">„Wer zahlt wem“ fasst alle zusammen, deshalb kann die Überweisung dort anders aussehen.</p>`;
     }
     const card = openSheet(`<h3>${esc(p.name)}</h3>
       ${others.length ? `<div class="seg"><button data-v="pair" class="${mode === 'pair' ? 'on' : ''}">Zwischen euch</button><button data-v="all" class="${mode === 'all' ? 'on' : ''}">Alles von ${esc(p.name)}</button></div>` : ''}
@@ -472,20 +471,22 @@ function expenseSheet(x) {
       <label>Für wen?</label>
       <div class="seg" id="eMode" style="margin-bottom:10px"><button type="button" data-m="equal">Gleich aufteilen</button><button type="button" data-m="exact">Einzelne Beträge</button></div>
       <div id="eEqual">
-        <p class="muted small" style="margin:0 0 8px">Tipp auf einen Namen, um ihn rauszunehmen. Plus heißt: zählt doppelt, z. B. für ein Paar.</p>
+        <p class="muted small" style="margin:0 0 8px">Tipp auf einen Namen, um ihn rauszunehmen.</p>
         <div class="chips" id="eShares"></div>
         <div class="row" style="margin-top:8px"><button type="button" class="btn sm alt" id="eAll">Alle</button><button type="button" class="btn sm alt" id="eNone">Keiner</button><span class="muted small grow" id="ePer"></span></div>
       </div>
       <div id="eExact" hidden>
-        <p class="muted small" style="margin:0 0 8px">Trag ein, was jeder hatte. Wer nichts hatte, bleibt leer.</p>
+        <p class="muted small" style="margin:0 0 8px">Was hatte jeder?</p>
         <div id="eExList"></div>
         <div class="card" style="margin:10px 0 0;padding:10px 12px"><div class="row"><span class="grow" id="eRest"></span><button type="button" class="btn sm alt" id="eSpread">Rest gleich verteilen</button></div></div>
       </div>
+      <details class="more" id="eMore"${x && (x.receipt || x.spent_on !== today() || x.category !== 'essen') ? ' open' : ''}><summary>Mehr Angaben <span class="muted small">Datum, Kategorie, Beleg</span></summary>
       <div class="grid2"><div><label for="eCat">Kategorie</label><select id="eCat">${CATS.map(c => `<option value="${c[0]}"${(x ? x.category : 'essen') === c[0] ? ' selected' : ''}>${c[1]}</option>`).join('')}</select></div>
       <div><label for="eDate">Datum</label><input id="eDate" type="date" value="${x ? x.spent_on : today()}"></div></div>
-      <label>Beleg <span class="muted small">(Foto vom Kassenzettel, freiwillig)</span></label>
+      <label>Beleg</label>
       <div id="eRcpt"></div>
       <input id="eFile" type="file" accept="image/*" hidden>
+      </details>
       <div id="eErr" class="err"></div>
       <button class="btn block" style="margin-top:16px">${x ? 'Speichern' : 'Eintragen'}</button>
     </form>

@@ -66,3 +66,9 @@ input:focus,select:focus,button:focus-visible{outline:2px solid var(--sea2);outl
 .grid2{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:10px}
 .err{color:var(--bad);font-size:14px;margin-top:8px}
 @media (prefers-reduced-motion:no-preference){.sheet-card{animation:up .18s ease-out}@keyframes up{from{transform:translateY(30px);opacity:.6}}}
+details.more{margin-top:14px;border-top:1px solid var(--line);padding-top:4px}
+details.more.card{border-top:1px solid var(--line);padding:12px 14px}
+details.more summary{list-style:none;cursor:pointer;min-height:44px;display:flex;align-items:center;gap:8px;font-weight:600}
+details.more summary::-webkit-details-marker{display:none}
+details.more summary::after{content:"›";margin-left:auto;color:var(--muted);font-size:20px;transition:transform .15s}
+details.more[open] summary::after{transform:rotate(90deg)}
