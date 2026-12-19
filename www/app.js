@@ -775,46 +775,78 @@ const fmtPrice = v => { const t = Number(v).toFixed(3).replace('.', ','); return
 async function renderFuel() {
   header('Tankpreise');
   const st = store.get('fuel', { addr: '', type: 'e5', rad: 5 });
+  if (!st.how) st.how = 'gps';
   view.innerHTML = `
+    <div class="seg" id="fuH"><button data-h="gps">Mein Standort</button><button data-h="addr">Adresse eingeben</button></div>
     <form id="fuF" class="card">
-      <label for="fuA" style="margin-top:0">Adresse oder Ort</label>
-      <input id="fuA" placeholder="z. B. Hauptstraße 1, Essen" maxlength="200" value="${esc(st.addr)}" autocomplete="street-address">
+      <div id="fuAddr"><label for="fuA" style="margin-top:0">Adresse oder Ort</label>
+      <input id="fuA" placeholder="z. B. Hauptstraße 1, Essen" maxlength="200" value="${esc(st.addr)}" autocomplete="street-address"></div>
+      <p id="fuGpsTxt" class="muted small" style="margin:0 0 4px">Die App fragt einmal, ob sie deinen Standort benutzen darf. Er wird nur für die Suche benutzt und nirgends dauerhaft gespeichert.</p>
       <div class="row" style="margin-top:10px"><select id="fuR" style="width:120px">${[2, 5, 10, 15, 25].map(r => `<option value="${r}"${r === st.rad ? ' selected' : ''}>${r} km</option>`).join('')}</select>
-      <button class="btn grow">Suchen</button></div>
+      <button class="btn grow" id="fuGo">Suchen</button></div>
     </form>
     <div class="seg" id="fuT">${FUELS.map(([k, n]) => `<button data-k="${k}" class="${st.type === k ? 'on' : ''}">${n}</button>`).join('')}</div>
-    <div id="fuOut">${st.addr ? '' : '<p class="muted center pad">Gib eine Adresse ein. Dein Standort wird nicht verwendet.</p>'}</div>
-    <p class="muted small">Nur Tankstellen in Deutschland. Preise: Tankerkönig (Markttransparenzstelle für Kraftstoffe), Lizenz CC BY 4.0. Adresssuche: © OpenStreetMap-Mitwirkende.</p>`;
+    <div id="fuOut"></div>
+    <p class="muted small" id="fuSrc">Tankpreise für Deutschland, Frankreich, Spanien und Italien. Adresssuche: © OpenStreetMap-Mitwirkende.</p>`;
+  const SRC = { de: 'Preise: Tankerkönig (Markttransparenzstelle für Kraftstoffe), CC BY 4.0.', fr: 'Preise: Ministère de l’Économie (data.economie.gouv.fr), Licence Ouverte.', es: 'Preise: Ministerio para la Transición Ecológica (Geoportal Gasolineras).', it: 'Preise: Ministero delle Imprese e del Made in Italy (MIMIT), Open Data. Preisstand täglich 8 Uhr.' };
+  const LANDNAME = { de: 'Deutschland', fr: 'Frankreich', es: 'Spanien', it: 'Italien', at: 'Österreich', hr: 'Kroatien', ch: 'Schweiz', nl: 'die Niederlande', pl: 'Polen', cz: 'Tschechien', pt: 'Portugal', gr: 'Griechenland', tr: 'die Türkei', al: 'Albanien', ba: 'Bosnien-Herzegowina', si: 'Slowenien', me: 'Montenegro', rs: 'Serbien', dk: 'Dänemark', be: 'Belgien', hu: 'Ungarn' };
   let data = null;
+  const msg = t => { $('#fuOut').innerHTML = `<p class="muted center pad">${t}</p>`; };
+  const setHow = h => {
+    st.how = h; store.set('fuel', st);
+    $('#fuH').querySelectorAll('button').forEach(b => b.classList.toggle('on', b.dataset.h === h));
+    $('#fuAddr').hidden = h !== 'addr'; $('#fuGpsTxt').hidden = h !== 'gps';
+    $('#fuGo').textContent = h === 'gps' ? 'In der Nähe suchen' : 'Suchen';
+  };
   const draw = () => {
     const out = $('#fuOut'); if (!out || !data) return;
     const k = st.type;
-    const list = data.stations.filter(x => x[k] > 0).sort((a, b) => (b.isOpen - a.isOpen) || (a[k] - b[k]) || (a.dist - b.dist));
-    const best = list.find(x => x.isOpen);
+    $('#fuSrc').textContent = (SRC[data.country] || '') + ' Adresssuche: © OpenStreetMap-Mitwirkende.';
+    const list = data.stations.filter(x => x[k] > 0).sort((a, b) => ((a.isOpen === false) - (b.isOpen === false)) || (a[k] - b[k]) || (a.dist - b.dist));
+    const best = list.find(x => x.isOpen !== false);
+    const ios = /iPhone|iPad|Macintosh/.test(navigator.userAgent);
     out.innerHTML = `<p class="muted small" style="margin:0 2px 8px">In der Nähe von ${esc(data.place.split(',').slice(0, 3).join(','))}</p>` + (list.length ? `<div class="card list">${list.map(x => `
-      <a class="item" style="color:inherit;text-decoration:none${x.isOpen ? '' : ';opacity:.5'}" target="_blank" rel="noopener" href="${/iPhone|iPad|Macintosh/.test(navigator.userAgent) ? `https://maps.apple.com/?daddr=${x.lat},${x.lng}` : `https://www.google.com/maps/dir/?api=1&destination=${x.lat},${x.lng}`}">
-        <div class="grow"><b>${esc(x.brand || x.name)}</b>${x === best ? ' <span class="pos small">am günstigsten</span>' : ''}<div class="muted small">${esc(x.street)}, ${esc(x.place)} · ${fmtNum(x.dist, 1)} km${x.isOpen ? '' : ' · geschlossen'}</div></div>
+      <a class="item" style="color:inherit;text-decoration:none${x.isOpen === false ? ';opacity:.5' : ''}" target="_blank" rel="noopener" href="${ios ? `https://maps.apple.com/?daddr=${x.lat},${x.lng}` : `https://www.google.com/maps/dir/?api=1&destination=${x.lat},${x.lng}`}">
+        <div class="grow"><b>${esc(x.brand || x.name)}</b>${x === best ? ' <span class="pos small">am günstigsten</span>' : ''}<div class="muted small">${esc(x.street)}${x.place ? ', ' + esc(x.place) : ''} · ${fmtNum(x.dist, 1)} km${x.isOpen === false ? ' · geschlossen' : ''}</div></div>
         <span class="amt" style="font-size:18px">${fmtPrice(x[k])}</span></a>`).join('')}</div>`
-      : '<p class="muted center pad">Keine Tankstelle mit diesem Kraftstoff gefunden. Versuch einen größeren Umkreis.</p>');
+      : `<p class="muted center pad">${k === 'e10' && data.country === 'it' ? 'In Italien gibt es kein E10 an der Säule. Nimm Super E5.' : 'Keine Tankstelle mit diesem Kraftstoff gefunden. Versuch einen größeren Umkreis.'}</p>`);
   };
-  const search = async () => {
-    const addr = $('#fuA').value.trim(); st.addr = addr; st.rad = Number($('#fuR').value); store.set('fuel', st);
-    if (!addr) return;
-    const key = `fuel:${addr.toLowerCase()}:${st.rad}`, c = store.get(key, null);
+  const ask = async (body, key) => {
+    const c = store.get(key, null);
     if (c && Date.now() - c.t < 5 * 60e3) { data = c.d; return draw(); }
-    $('#fuOut').innerHTML = '<p class="muted center pad">Suche Tankstellen …</p>';
-    const { data: d, error } = await sb.functions.invoke('tanken', { body: { address: addr, rad: st.rad } });
+    msg('Suche Tankstellen …');
+    const { data: d, error } = await sb.functions.invoke('tanken', { body });
     if (S.tab !== 'fuel' || S.trip) return;
-    if (error || !d || d.error) {
-      let code = d?.error; try { code = code || (await error?.context?.json())?.error; } catch {}
-      $('#fuOut').innerHTML = `<p class="muted center pad">${code === 'notfound' ? 'Diese Adresse habe ich nicht gefunden. Schreib Straße und Ort dazu.' : code === 'nokey' ? 'Die Tankpreise sind noch nicht eingerichtet.' : 'Gerade keine Preise. Bist du online? Versuch es gleich nochmal.'}</p>`;
-      return;
+    let r = d; if (error) { try { r = await error.context.json(); } catch { r = null; } }
+    if (!r || r.error) {
+      const e = r?.error;
+      return msg(e === 'notfound' ? 'Diese Adresse habe ich nicht gefunden. Schreib Straße und Ort dazu.'
+        : e === 'country' ? `Für ${esc(LANDNAME[r.country] || 'dieses Land')} gibt es noch keine Tankpreise. Bisher gehen Deutschland, Frankreich, Spanien und Italien.`
+        : e === 'nokey' ? 'Die Tankpreise für Deutschland sind noch nicht eingerichtet.'
+        : e === 'source' ? 'Der Preisdienst dieses Landes antwortet gerade nicht. Versuch es gleich nochmal.'
+        : 'Gerade keine Preise. Bist du online? Versuch es gleich nochmal.');
     }
-    data = d; store.set(key, { t: Date.now(), d }); draw();
+    data = r; store.set(key, { t: Date.now(), d: r }); draw();
   };
+  const search = () => {
+    st.rad = Number($('#fuR').value); store.set('fuel', st);
+    if (st.how === 'addr') {
+      const addr = $('#fuA').value.trim(); st.addr = addr; store.set('fuel', st);
+      if (!addr) return msg('Gib eine Adresse oder einen Ort ein.');
+      return ask({ address: addr, rad: st.rad }, `fuel:${addr.toLowerCase()}:${st.rad}`);
+    }
+    if (!navigator.geolocation) return msg('Dein Handy gibt keinen Standort her. Gib stattdessen eine Adresse ein.');
+    msg('Standort wird bestimmt …');
+    navigator.geolocation.getCurrentPosition(
+      pos => { const la = +pos.coords.latitude.toFixed(3), lo = +pos.coords.longitude.toFixed(3); ask({ lat: la, lng: lo, rad: st.rad }, `fuel:gps:${la}:${lo}:${st.rad}`); },
+      err => msg(err.code === 1 ? 'Du hast den Standort nicht freigegeben. Du kannst das in den Einstellungen deines Handys ändern oder oben „Adresse eingeben“ wählen.' : 'Der Standort konnte nicht bestimmt werden. Versuch es nochmal oder gib eine Adresse ein.'),
+      { enableHighAccuracy: false, timeout: 15000, maximumAge: 120000 });
+  };
+  $('#fuH').onclick = e => { const b = e.target.closest('[data-h]'); if (b) { setHow(b.dataset.h); data = null; $('#fuOut').innerHTML = ''; } };
   $('#fuF').onsubmit = e => { e.preventDefault(); $('#fuA').blur(); search(); };
   $('#fuT').onclick = e => { const b = e.target.closest('[data-k]'); if (!b) return; st.type = b.dataset.k; store.set('fuel', st); $('#fuT').querySelectorAll('button').forEach(x => x.classList.toggle('on', x === b)); draw(); };
-  if (st.addr) search();
+  setHow(st.how);
+  if (st.how === 'addr' && st.addr) search();
 }
 
 function renderMore() {
