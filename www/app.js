@@ -230,18 +230,22 @@ function split(cents, shares) {
   for (let i = 0; rest > 0; i = (i + 1) % out.length, rest--) out[i][1]++;
   return out;
 }
-function settle(bal) {
-  const debt = [], cred = [];
-  for (const [id, v] of Object.entries(bal)) { if (v < 0) debt.push([id, -v]); else if (v > 0) cred.push([id, v]); }
-  debt.sort((a, b) => b[1] - a[1]); cred.sort((a, b) => b[1] - a[1]);
-  const out = []; let i = 0, j = 0;
-  while (i < debt.length && j < cred.length) {
-    const v = Math.min(debt[i][1], cred[j][1]);
-    if (v > 0) out.push({ from: debt[i][0], to: cred[j][0], cents: v });
-    debt[i][1] -= v; cred[j][1] -= v;
-    if (!debt[i][1]) i++; if (!cred[j][1]) j++;
+// Direkte Schulden zwischen je zwei Personen (keine Verrechnung ueber Dritte)
+function pairDebts() {
+  const m = {}; // m["A|B"] = was B an A schuldet (Cent), A < B sortiert
+  const add = (creditor, debtor, c) => {
+    if (creditor === debtor || !c) return;
+    const [a, b] = creditor < debtor ? [creditor, debtor] : [debtor, creditor];
+    const k = a + '|' + b; m[k] = (m[k] || 0) + (creditor === a ? c : -c);
+  };
+  for (const x of S.exps) {
+    const c = Number(x.base_cents);
+    if (x.kind === 'pay') { add(x.payer, x.to_person, c); continue; }
+    for (const [pid, sh] of split(c, x.shares)) add(x.payer, pid, sh);
   }
-  return out;
+  const out = [];
+  for (const [k, v] of Object.entries(m)) { if (!v) continue; const [a, b] = k.split('|'); out.push(v > 0 ? { from: b, to: a, cents: v } : { from: a, to: b, cents: -v }); }
+  return out.sort((x, y) => y.cents - x.cents);
 }
 
 function renderTrip() {
@@ -250,7 +254,10 @@ function renderTrip() {
   const { bal, spent } = balances();
   const total = S.exps.filter(x => x.kind === 'exp').reduce((s, x) => s + Number(x.base_cents), 0);
   const mine = me(); const myBal = mine ? bal[mine.id] || 0 : 0;
-  const status = !mine ? '' : myBal > 0 ? `Du bekommst <b>${fmt(myBal, cur)}</b>` : myBal < 0 ? `Du schuldest <b>${fmt(-myBal, cur)}</b>` : 'Du bist ausgeglichen';
+  const debts = pairDebts();
+  const myIn = mine ? debts.filter(d => d.to === mine.id).reduce((s2, d) => s2 + d.cents, 0) : 0;
+  const myOut = mine ? debts.filter(d => d.from === mine.id).reduce((s2, d) => s2 + d.cents, 0) : 0;
+  const status = !mine ? '' : (!myIn && !myOut) ? 'Du bist mit allen quitt' : [myIn ? `Du bekommst <b>${fmt(myIn, cur)}</b>` : '', myOut ? `Du schuldest <b>${fmt(myOut, cur)}</b>` : ''].filter(Boolean).join(' · ');
   let body = '';
   if (S.tripTab === 'list') {
     const q = S.q.toLowerCase();
@@ -262,20 +269,22 @@ function renderTrip() {
         <div class="item" data-e="${esc(x.id)}">${dot(person(x.payer).name, x.payer)}<div class="grow"><b>${esc(x.title || catName(x.category))}${x.receipt ? ' <span title="Beleg" aria-label="mit Beleg">📎</span>' : ''}</b><div class="muted small">${esc(person(x.payer).name)} hat bezahlt · ${fmtDate(x.spent_on)}${x.shares && x.shares._m === 'x' ? ' · einzeln' : ''}${x.currency !== cur ? ` · ${fmtNum(x.amount)} ${esc(x.currency)}` : ''}</div></div><span class="amt">${fmt(x.base_cents, cur)}</span></div>`).join('')}</div>`
       : `<div class="card center pad"><p><b>${S.exps.length ? 'Nichts gefunden.' : 'Noch keine Ausgaben.'}</b></p>${S.exps.length ? '' : '<p class="muted">Tipp unten rechts auf das Plus, um die erste einzutragen.</p>'}</div>`}`;
   } else if (S.tripTab === 'settle') {
-    const max = Math.max(1, ...Object.values(bal).map(Math.abs));
-    const tr = settle(bal);
+    const tr = debts;
+    const isMe = id => mine && id === mine.id;
+    const row = (x, i, text) => `
+        <div class="transfer"><div class="grow" data-pair="${esc(x.from)}|${esc(x.to)}" style="cursor:pointer">${text}<div class="big-amount" style="font-size:22px">${fmt(x.cents, cur)} <span class="muted" style="font-size:16px">›</span></div></div>
+        <button class="btn sm" data-paid="${i}">Erledigt</button></div>`;
+    const minePart = mine ? tr.map((x, i) => [x, i]).filter(([x]) => isMe(x.from) || isMe(x.to)) : [];
+    const rest = tr.map((x, i) => [x, i]).filter(([x]) => !(mine && (isMe(x.from) || isMe(x.to))));
     body = `
-      <h2>Wer zahlt wem</h2>
-      <div class="card">${tr.length ? tr.map((x, i) => `
-        <div class="transfer"><div class="grow" data-pair="${esc(x.from)}|${esc(x.to)}" style="cursor:pointer"><b>${esc(person(x.from).name)}</b> <span class="muted">zahlt an</span> <b>${esc(person(x.to).name)}</b><div class="big-amount" style="font-size:22px">${fmt(x.cents, cur)}</div></div>
-        <button class="btn sm" data-paid="${i}">Erledigt</button></div>`).join('') : '<p class="center muted">Alles ausgeglichen. Niemand schuldet jemandem etwas.</p>'}</div>
-      <p class="muted small">Tipp auf „Erledigt“, wenn das Geld geflossen ist.</p>
-      <h2>Kontostand pro Person</h2>
-      <p class="muted small" style="margin-top:-4px">Tipp auf einen Namen für alle Einzelheiten.</p>
-      <div class="card">${S.people.map(p => { const v = bal[p.id] || 0, w = Math.abs(v) / max * 50; return `
-        <div class="bal" data-who="${esc(p.id)}" style="cursor:pointer"><b style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${esc(p.name)}</b>
-        <div class="bar"><i style="${v >= 0 ? `left:50%;width:${w}%;background:var(--ok)` : `right:50%;width:${w}%;background:var(--bad)`}"></i></div>
-        <span class="amt ${v > 0 ? 'pos' : v < 0 ? 'neg' : 'muted'}">${v > 0 ? '+' : ''}${fmt(v, cur)} <span class="muted">›</span></span></div>`; }).join('')}</div>
+      ${mine ? `<h2>Deine Rechnung</h2>
+      <div class="card">${minePart.length ? minePart.map(([x, i]) => row(x, i, isMe(x.from) ? `Du schuldest <b>${esc(person(x.to).name)}</b>` : `<b>${esc(person(x.from).name)}</b> schuldet dir`)).join('') : '<p class="center muted">Du bist mit allen quitt.</p>'}</div>` : ''}
+      ${rest.length ? `<h2>${mine ? 'Zwischen den anderen' : 'Wer schuldet wem'}</h2>
+      <div class="card">${rest.map(([x, i]) => row(x, i, `<b>${esc(person(x.from).name)}</b> <span class="muted">schuldet</span> <b>${esc(person(x.to).name)}</b>`)).join('')}</div>` : ''}
+      <p class="muted small">Tipp auf einen Betrag, um zu sehen, woraus er besteht. „Erledigt“ tippen, wenn das Geld geflossen ist.</p>
+      <h2>Pro Person</h2>
+      <div class="card list">${S.people.map(p => { const lines = tr.filter(x => x.from === p.id || x.to === p.id).map(x => x.from === p.id ? `<div class="neg">schuldet ${esc(person(x.to).name)} ${fmt(x.cents, cur)}</div>` : `<div class="pos">bekommt von ${esc(person(x.from).name)} ${fmt(x.cents, cur)}</div>`).join(''); return `
+        <div class="item" data-who="${esc(p.id)}" style="align-items:flex-start">${dot(p.name, p.id)}<div class="grow"><b>${esc(p.name)}</b><div class="small">${lines || '<span class="muted">mit allen quitt</span>'}</div></div><span class="muted">›</span></div>`; }).join('')}</div>
       <details class="more card"><summary>Wer hat wie viel verbraucht</summary><div style="margin-top:8px">${S.people.map(p => `<div class="row" style="padding:6px 0"><span class="grow">${esc(p.name)}</span><span class="amt">${fmt(spent[p.id] || 0, cur)}</span></div>`).join('')}
       <div class="row" style="padding:10px 0 0;border-top:1px solid var(--line);margin-top:6px"><b class="grow">Gesamt</b><b class="amt">${fmt(total, cur)}</b></div></div></details>
       <button class="btn alt block" id="copySum">Abrechnung als Text kopieren</button>`;
@@ -316,10 +325,10 @@ function renderTrip() {
 }
 
 function summaryText() {
-  const cur = S.trip.currency, { bal } = balances(), tr = settle(bal);
+  const cur = S.trip.currency, tr = pairDebts();
   const total = S.exps.filter(x => x.kind === 'exp').reduce((s, x) => s + Number(x.base_cents), 0);
   return `${S.trip.name}: Abrechnung\nGesamtkosten: ${fmt(total, cur)}\n\n` +
-    (tr.length ? tr.map(x => `${person(x.from).name} zahlt ${fmt(x.cents, cur)} an ${person(x.to).name}`).join('\n') : 'Alles ausgeglichen.');
+    (tr.length ? tr.map(x => `${person(x.from).name} schuldet ${person(x.to).name} ${fmt(x.cents, cur)}`).join('\n') : 'Alle sind quitt.');
 }
 async function copyText(s) { try { await navigator.clipboard.writeText(s); toast('Kopiert'); } catch { toast('Kopieren ging nicht'); } }
 async function shareCode() {
@@ -340,7 +349,7 @@ function personSheet(pid, view0, otherId) {
   const cur = S.trip.currency, p = person(pid), mine = me();
   const others = S.people.filter(o => o.id !== pid);
   let other = otherId || (mine && mine.id !== pid ? mine.id : others[0]?.id);
-  let mode = view0 || (other ? 'pair' : 'all');
+  let mode = view0 || 'over';
   const nm = id => (mine && id === mine.id) ? 'du' : person(id).name;
   const Nm = id => { const n = nm(id); return n === 'du' ? 'Du' : n; };
   const sign = v => `<span class="amt ${v > 0 ? 'pos' : v < 0 ? 'neg' : 'muted'}">${v > 0 ? '+' : ''}${fmt(v, cur)}</span>`;
@@ -349,7 +358,12 @@ function personSheet(pid, view0, otherId) {
     : '<p class="muted center pad">Hier gibt es noch nichts.</p>';
   const draw = () => {
     let body = '';
-    if (mode === 'all') {
+    if (mode === 'over') {
+      const d = pairDebts().filter(x => x.from === pid || x.to === pid);
+      body = d.length ? `<div class="card list" style="padding:4px 12px">${d.map(x => { const o = x.from === pid ? x.to : x.from, owes = x.from === pid; return `
+        <div class="item" data-o="${esc(o)}">${dot(person(o).name, o)}<div class="grow"><b>${owes ? `${esc(Nm(pid))} ${nm(pid) === 'du' ? 'schuldest' : 'schuldet'} ${esc(nm(o) === 'du' ? 'dir' : person(o).name)}` : `${esc(Nm(o))} ${nm(o) === 'du' ? 'schuldest' : 'schuldet'} ${esc(nm(pid) === 'du' ? 'dir' : p.name)}`}</b><div class="muted small">Tippen für die einzelnen Posten</div></div><span class="amt ${owes ? 'neg' : 'pos'}">${fmt(x.cents, cur)}</span></div>`; }).join('')}</div>`
+        : `<p class="muted center pad">${esc(p.name)} ist mit allen quitt.</p>`;
+    } else if (mode === 'all') {
       let sum = 0;
       const list = [];
       for (const x of [...S.exps].reverse()) {
@@ -396,13 +410,14 @@ function personSheet(pid, view0, otherId) {
         <select id="psOther">${others.map(o => `<option value="${esc(o.id)}"${o.id === other ? ' selected' : ''}>${esc(isMe(o.id) ? 'dir' : o.name)}</option>`).join('')}</select>
         <div style="height:10px"></div>` + rows(list) +
         `<div class="card row"><b class="grow">${who}</b><b class="amt ${sum > 0 ? 'pos' : sum < 0 ? 'neg' : ''}">${sum ? fmt(Math.abs(sum), cur) : ''}</b></div>
-        <p class="muted small">„Wer zahlt wem“ fasst alle zusammen, deshalb kann die Überweisung dort anders aussehen.</p>`;
+`;
     }
     const card = openSheet(`<h3>${esc(p.name)}</h3>
-      ${others.length ? `<div class="seg"><button data-v="pair" class="${mode === 'pair' ? 'on' : ''}">Zwischen euch</button><button data-v="all" class="${mode === 'all' ? 'on' : ''}">Alles von ${esc(p.name)}</button></div>` : ''}
+      ${others.length ? `<div class="seg"><button data-v="over" class="${mode === 'over' ? 'on' : ''}">Übersicht</button><button data-v="pair" class="${mode === 'pair' ? 'on' : ''}">Zu zweit</button><button data-v="all" class="${mode === 'all' ? 'on' : ''}">Alle Posten</button></div>` : ''}
       ${body}
       <button class="btn alt block" id="psEdit" style="margin-top:6px">Namen bearbeiten</button>`);
     card.querySelectorAll('[data-v]').forEach(b => b.onclick = () => { mode = b.dataset.v; draw(); });
+    card.querySelectorAll('[data-o]').forEach(el => el.onclick = () => { other = el.dataset.o; mode = 'pair'; draw(); });
     const sel = card.querySelector('#psOther'); if (sel) sel.onchange = () => { other = sel.value; draw(); };
     card.querySelector('#psEdit').onclick = () => renamePerson(p);
   };
@@ -706,7 +721,7 @@ function renderMore() {
     <h2>Bald dabei</h2>
     <div class="card"><p style="margin-top:0"><b>Finanzen</b></p><p class="muted" style="margin-bottom:0">Watchlist mit Aktienkursen und eigene Investmentideen, privat für dich. Kommt in einer der nächsten Versionen.</p></div>
     <button class="btn alt block" id="logout">Abmelden</button>
-    <p class="muted small center" style="margin-top:20px">Urlaubskasse · Version 0.6<br>eine App von <b>POW Studios</b></p>`;
+    <p class="muted small center" style="margin-top:20px">Urlaubskasse · Version 0.7<br>eine App von <b>POW Studios</b></p>`;
   $('#nameF').onsubmit = async e => {
     e.preventDefault();
     const { data, error } = await sb.auth.updateUser({ data: { name: $('#nm').value.trim() } });
