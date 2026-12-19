@@ -85,6 +85,7 @@ function route() {
   if (S.trip) return renderTrip();
   if (S.tab === 'fx') return renderFx();
   if (S.tab === 'more') return renderMore();
+  if (S.tab === 'fuel') return renderFuel();
   return renderTrips();
 }
 
@@ -768,6 +769,54 @@ async function renderFx() {
 }
 
 // ---------- Mehr / Konto ----------
+// ---------- Tankpreise (nur Deutschland): Adresse statt GPS ----------
+const FUELS = [['e5', 'Super E5'], ['e10', 'E10'], ['diesel', 'Diesel']];
+const fmtPrice = v => { const t = Number(v).toFixed(3).replace('.', ','); return `${t.slice(0, -1)}<sup>${t.slice(-1)}</sup> €`; };
+async function renderFuel() {
+  header('Tankpreise');
+  const st = store.get('fuel', { addr: '', type: 'e5', rad: 5 });
+  view.innerHTML = `
+    <form id="fuF" class="card">
+      <label for="fuA" style="margin-top:0">Adresse oder Ort</label>
+      <input id="fuA" placeholder="z. B. Hauptstraße 1, Essen" maxlength="200" value="${esc(st.addr)}" autocomplete="street-address">
+      <div class="row" style="margin-top:10px"><select id="fuR" style="width:120px">${[2, 5, 10, 15, 25].map(r => `<option value="${r}"${r === st.rad ? ' selected' : ''}>${r} km</option>`).join('')}</select>
+      <button class="btn grow">Suchen</button></div>
+    </form>
+    <div class="seg" id="fuT">${FUELS.map(([k, n]) => `<button data-k="${k}" class="${st.type === k ? 'on' : ''}">${n}</button>`).join('')}</div>
+    <div id="fuOut">${st.addr ? '' : '<p class="muted center pad">Gib eine Adresse ein. Dein Standort wird nicht verwendet.</p>'}</div>
+    <p class="muted small">Nur Tankstellen in Deutschland. Preise: Tankerkönig (Markttransparenzstelle für Kraftstoffe), Lizenz CC BY 4.0. Adresssuche: © OpenStreetMap-Mitwirkende.</p>`;
+  let data = null;
+  const draw = () => {
+    const out = $('#fuOut'); if (!out || !data) return;
+    const k = st.type;
+    const list = data.stations.filter(x => x[k] > 0).sort((a, b) => (b.isOpen - a.isOpen) || (a[k] - b[k]) || (a.dist - b.dist));
+    const best = list.find(x => x.isOpen);
+    out.innerHTML = `<p class="muted small" style="margin:0 2px 8px">In der Nähe von ${esc(data.place.split(',').slice(0, 3).join(','))}</p>` + (list.length ? `<div class="card list">${list.map(x => `
+      <a class="item" style="color:inherit;text-decoration:none${x.isOpen ? '' : ';opacity:.5'}" target="_blank" rel="noopener" href="${/iPhone|iPad|Macintosh/.test(navigator.userAgent) ? `https://maps.apple.com/?daddr=${x.lat},${x.lng}` : `https://www.google.com/maps/dir/?api=1&destination=${x.lat},${x.lng}`}">
+        <div class="grow"><b>${esc(x.brand || x.name)}</b>${x === best ? ' <span class="pos small">am günstigsten</span>' : ''}<div class="muted small">${esc(x.street)}, ${esc(x.place)} · ${fmtNum(x.dist, 1)} km${x.isOpen ? '' : ' · geschlossen'}</div></div>
+        <span class="amt" style="font-size:18px">${fmtPrice(x[k])}</span></a>`).join('')}</div>`
+      : '<p class="muted center pad">Keine Tankstelle mit diesem Kraftstoff gefunden. Versuch einen größeren Umkreis.</p>');
+  };
+  const search = async () => {
+    const addr = $('#fuA').value.trim(); st.addr = addr; st.rad = Number($('#fuR').value); store.set('fuel', st);
+    if (!addr) return;
+    const key = `fuel:${addr.toLowerCase()}:${st.rad}`, c = store.get(key, null);
+    if (c && Date.now() - c.t < 5 * 60e3) { data = c.d; return draw(); }
+    $('#fuOut').innerHTML = '<p class="muted center pad">Suche Tankstellen …</p>';
+    const { data: d, error } = await sb.functions.invoke('tanken', { body: { address: addr, rad: st.rad } });
+    if (S.tab !== 'fuel' || S.trip) return;
+    if (error || !d || d.error) {
+      let code = d?.error; try { code = code || (await error?.context?.json())?.error; } catch {}
+      $('#fuOut').innerHTML = `<p class="muted center pad">${code === 'notfound' ? 'Diese Adresse habe ich nicht gefunden. Schreib Straße und Ort dazu.' : code === 'nokey' ? 'Die Tankpreise sind noch nicht eingerichtet.' : 'Gerade keine Preise. Bist du online? Versuch es gleich nochmal.'}</p>`;
+      return;
+    }
+    data = d; store.set(key, { t: Date.now(), d }); draw();
+  };
+  $('#fuF').onsubmit = e => { e.preventDefault(); $('#fuA').blur(); search(); };
+  $('#fuT').onclick = e => { const b = e.target.closest('[data-k]'); if (!b) return; st.type = b.dataset.k; store.set('fuel', st); $('#fuT').querySelectorAll('button').forEach(x => x.classList.toggle('on', x === b)); draw(); };
+  if (st.addr) search();
+}
+
 function renderMore() {
   header('Mehr');
   view.innerHTML = `
@@ -798,7 +847,7 @@ function start(user) {
   if (started) return; started = true;
   S.user = user;
   const nav = store.get('nav', {});
-  if (user && ['trips', 'fx', 'more'].includes(nav.tab)) S.tab = nav.tab;
+  if (user && ['trips', 'fx', 'fuel', 'more'].includes(nav.tab)) S.tab = nav.tab;
   if (user && nav.trip) { openTrip(nav.trip, nav.tripTab); return; }
   route();
 }
