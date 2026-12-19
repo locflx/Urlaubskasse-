@@ -114,7 +114,7 @@ async function renderTrips() {
   view.innerHTML = `
     <div class="grid2" style="margin-bottom:14px">
       <button class="btn" id="newTrip">Neue Reise</button>
-      <button class="btn alt" id="joinTrip">Mit Code beitreten</button>
+      <button class="btn alt" id="joinTrip">Code eingeben</button>
     </div>
     ${data.length ? `<div class="card list">${data.map(t => `
       <div class="item" data-id="${esc(t.id)}">${dot(t.name, t.id)}<div class="grow"><b>${esc(t.name)}</b><div class="muted small">${esc(t.currency)}</div></div><span class="muted">›</span></div>`).join('')}</div>`
@@ -259,6 +259,7 @@ function renderTrip() {
   const debts = pairDebts();
   const myIn = mine ? debts.filter(d => d.to === mine.id).reduce((s2, d) => s2 + d.cents, 0) : 0;
   const myOut = mine ? debts.filter(d => d.from === mine.id).reduce((s2, d) => s2 + d.cents, 0) : 0;
+  const forWhom = x => { const ids = Object.keys(x.shares || {}).filter(k => k[0] !== '_' && Number(x.shares[k]) > 0); if (ids.length >= S.people.length) return 'für alle'; if (ids.length === 1 && mine && ids[0] === mine.id) return 'nur für dich'; return 'für ' + ids.map(k => mine && k === mine.id ? 'dich' : esc(person(k).name)).join(', '); };
   const status = !mine ? '' : (!myIn && !myOut) ? 'Du bist mit allen quitt' : [myIn ? `Du bekommst <b>${fmt(myIn, cur)}</b>` : '', myOut ? `Du schuldest <b>${fmt(myOut, cur)}</b>` : ''].filter(Boolean).join(' · ');
   let body = '';
   if (S.tripTab === 'list') {
@@ -268,12 +269,11 @@ function renderTrip() {
     const rows = base.filter(x => !q || (x.title || '').toLowerCase().includes(q) || person(x.payer).name.toLowerCase().includes(q));
     const myPaid = mine ? S.exps.filter(x => x.kind === 'exp' && x.payer === mine.id).reduce((s2, x) => s2 + Number(x.base_cents), 0) : 0;
     body = `
-      ${mine ? `<div class="seg" id="lf" style="margin-bottom:10px"><button data-f="1" class="${onlyMine ? 'on' : ''}">Meine</button><button data-f="0" class="${onlyMine ? '' : 'on'}">Alle</button></div>
-      ${onlyMine ? `<p class="muted small" style="margin:-2px 2px 10px">Du hast bisher <b>${fmt(myPaid, cur)}</b> bezahlt.</p>` : ''}` : ''}
+      ${mine ? `<div class="row" style="margin:0 2px 10px"><span class="muted small grow">${onlyMine ? `Du hast <b>${fmt(myPaid, cur)}</b> bezahlt` : `${S.exps.length} Einträge von allen`}</span><div class="seg mini" id="lf"><button data-f="1" class="${onlyMine ? 'on' : ''}">Meine</button><button data-f="0" class="${onlyMine ? '' : 'on'}">Alle</button></div></div>` : ''}
       ${S.exps.length > 6 ? `<input id="q" type="search" placeholder="Suchen" value="${esc(S.q)}" style="margin-bottom:12px">` : ''}
       ${rows.length ? `<div class="card list">${rows.map(x => x.kind === 'pay' ? `
         <div class="item" data-e="${esc(x.id)}"><span class="dot" style="background:var(--ok)">⇄</span><div class="grow"><b>${esc(person(x.payer).name)} → ${esc(person(x.to_person).name)}</b><div class="muted small">Ausgleich · ${fmtDate(x.spent_on)}</div></div><span class="amt">${fmt(x.base_cents, cur)}</span></div>` : `
-        <div class="item" data-e="${esc(x.id)}">${dot(person(x.payer).name, x.payer)}<div class="grow"><b>${esc(x.title || catName(x.category))}${x.receipt ? ' <span title="Beleg" aria-label="mit Beleg">📎</span>' : ''}</b><div class="muted small">${esc(person(x.payer).name)} hat bezahlt · ${fmtDate(x.spent_on)}${x.shares && x.shares._m === 'x' ? ' · einzeln' : ''}${x.currency !== cur ? ` · ${fmtNum(x.amount)} ${esc(x.currency)}` : ''}</div></div><span class="amt">${fmt(x.base_cents, cur)}</span></div>`).join('')}</div>`
+        <div class="item" data-e="${esc(x.id)}">${dot(person(x.payer).name, x.payer)}<div class="grow"><b>${esc(x.title || catName(x.category))}${x.receipt ? ' <span title="Beleg" aria-label="mit Beleg">📎</span>' : ''}</b><div class="muted small">${onlyMine ? forWhom(x) : mine && x.payer === mine.id ? 'Du hast bezahlt' : `${esc(person(x.payer).name)} hat bezahlt`} · ${fmtDate(x.spent_on)}${x.shares && x.shares._m === 'x' ? ' · einzeln' : ''}${x.currency !== cur ? ` · ${fmtNum(x.amount)} ${esc(x.currency)}` : ''}</div></div><span class="amt">${fmt(x.base_cents, cur)}</span></div>`).join('')}</div>`
       : `<div class="card center pad"><p><b>${q ? 'Nichts gefunden.' : onlyMine && S.exps.length ? 'Du hast noch nichts bezahlt.' : 'Noch keine Ausgaben.'}</b></p>${q ? '' : '<p class="muted">Tipp unten rechts auf das Plus, um etwas einzutragen.</p>'}</div>`}`;
   } else if (S.tripTab === 'settle') {
     const tr = debts;
@@ -299,7 +299,7 @@ function renderTrip() {
   } else {
     body = `
       <h2>Einladen</h2>
-      <div class="card center"><p class="muted">Schick deinen Freunden diesen Code. In der App tippen sie auf „Mit Code beitreten“.</p>
+      <div class="card center"><p class="muted">Schick deinen Freunden diesen Code. In der App tippen sie auf „Code eingeben“.</p>
       <div class="code" style="margin:10px 0 14px">${esc(t.invite_code)}</div>
       <button class="btn" id="share">Code teilen</button></div>
       <h2>Leute in dieser Reise</h2>
@@ -310,7 +310,7 @@ function renderTrip() {
       <button class="btn danger block" id="leave">Reise verlassen</button>`;
   }
   view.innerHTML = `
-    <div class="hero"><div class="muted small">Gesamtkosten</div><div class="big">${fmt(total, cur)}</div><div style="margin-top:6px">${status}</div></div>
+    <div class="hero">${mine ? ((!myIn && !myOut) ? `<div class="big" style="font-size:26px">Du bist mit allen quitt ✓</div>` : `<div class="hero-row">${myIn ? `<div><div class="muted small">Du bekommst</div><div class="big">${fmt(myIn, cur)}</div></div>` : ''}${myOut ? `<div><div class="muted small">Du schuldest</div><div class="big">${fmt(myOut, cur)}</div></div>` : ''}</div>`) + `<div class="muted small" style="margin-top:8px">Reise gesamt: ${fmt(total, cur)}</div>` : `<div class="muted small">Gesamtkosten</div><div class="big">${fmt(total, cur)}</div>`}</div>
     <div class="seg"><button data-t="list" class="${S.tripTab==='list'?'on':''}">Ausgaben</button><button data-t="settle" class="${S.tripTab==='settle'?'on':''}">Abrechnen</button><button data-t="people" class="${S.tripTab==='people'?'on':''}">Leute</button></div>
     ${body}`;
   view.querySelectorAll('.seg [data-t]').forEach(b => b.onclick = () => { S.tripTab = b.dataset.t; saveNav(); renderTrip(); });
@@ -494,7 +494,7 @@ function expenseSheet(x) {
       <label>Für wen?</label>
       <div class="seg" id="eMode" style="margin-bottom:10px"><button type="button" data-m="equal">Gleich aufteilen</button><button type="button" data-m="exact">Einzelne Beträge</button></div>
       <div id="eEqual">
-        <p class="muted small" style="margin:0 0 8px">Tipp auf einen Namen, um ihn rauszunehmen.</p>
+        <p class="muted small" style="margin:0 0 8px">Wer nicht dabei war: Namen antippen.</p>
         <div class="chips" id="eShares"></div>
         <div class="row" style="margin-top:8px"><button type="button" class="btn sm alt" id="eAll">Alle</button><button type="button" class="btn sm alt" id="eNone">Keiner</button><span class="muted small grow" id="ePer"></span></div>
       </div>
@@ -516,14 +516,15 @@ function expenseSheet(x) {
     ${x ? '<button class="btn danger block" id="eDel" style="margin-top:10px">Löschen</button>' : ''}`);
   const q = s => card.querySelector(s);
   const drawPayer = () => q('#ePayer').innerHTML = S.people.map(p => `<span class="chip ${st.payer === p.id ? 'on' : ''}"><button type="button" data-pay="${esc(p.id)}">${esc(p.name)}</button></span>`).join('');
+  const weighted = Object.entries(st.shares).some(([k, n]) => k[0] !== '_' && n > 1);
   const drawShares = () => {
-    q('#eShares').innerHTML = S.people.map(p => { const n = st.shares[p.id] || 0; return `<span class="chip ${n ? 'on' : ''}"><button type="button" data-tog="${esc(p.id)}">${esc(p.name)}${n > 1 ? ` <span class="n">×${n}</span>` : ''}</button>${n ? `<button type="button" class="pm" data-inc="${esc(p.id)}" aria-label="Anteil von ${esc(p.name)} erhöhen">+</button>` : ''}</span>`; }).join('');
+    q('#eShares').innerHTML = S.people.map(p => { const n = st.shares[p.id] || 0; return `<span class="chip ${n ? 'on' : ''}"><button type="button" data-tog="${esc(p.id)}">${esc(p.name)}${n > 1 ? ` <span class="n">×${n}</span>` : ''}</button>${n && weighted ? `<button type="button" class="pm" data-inc="${esc(p.id)}" aria-label="Anteil von ${esc(p.name)} erhöhen">+</button>` : ''}</span>`; }).join('');
     updatePer();
   };
   const baseCents = () => { const a = parseNum(q('#eAmt').value); if (!(a > 0)) return 0; return Math.round(a / (st.currency === cur ? 1 : st.rate) * 100); };
   const updatePer = () => {
     const c = baseCents(), tot = Object.values(st.shares).reduce((s, n) => s + n, 0);
-    q('#ePer').textContent = c && tot ? `${fmt(Math.round(c / tot), cur)} pro Anteil` : '';
+    q('#ePer').textContent = c && tot ? `${fmt(Math.round(c / tot), cur)} pro ${weighted ? 'Anteil' : 'Person'}` : '';
     q('#eConv').textContent = c && st.currency !== cur ? `= ${fmt(c, cur)}` : '';
   };
   const exCents = () => Object.fromEntries(Object.entries(st.ex).map(([k, v]) => [k, Math.round((parseNum(v) || 0) * 100)]).filter(([, c]) => c > 0));

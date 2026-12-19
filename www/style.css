@@ -72,3 +72,6 @@ details.more summary{list-style:none;cursor:pointer;min-height:44px;display:flex
 details.more summary::-webkit-details-marker{display:none}
 details.more summary::after{content:"›";margin-left:auto;color:var(--muted);font-size:20px;transition:transform .15s}
 details.more[open] summary::after{transform:rotate(90deg)}
+.hero-row{display:flex;gap:22px;flex-wrap:wrap}
+.seg.mini{margin:0;padding:3px;border-radius:12px;flex:none}
+.seg.mini button{min-height:32px;padding:0 14px;font-size:14px}
