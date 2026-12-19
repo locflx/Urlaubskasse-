@@ -263,13 +263,18 @@ function renderTrip() {
   let body = '';
   if (S.tripTab === 'list') {
     const q = S.q.toLowerCase();
-    const rows = S.exps.filter(x => !q || (x.title || '').toLowerCase().includes(q) || person(x.payer).name.toLowerCase().includes(q));
+    const onlyMine = !!mine && store.get('listMine', true);
+    const base = onlyMine ? S.exps.filter(x => x.payer === mine.id) : S.exps;
+    const rows = base.filter(x => !q || (x.title || '').toLowerCase().includes(q) || person(x.payer).name.toLowerCase().includes(q));
+    const myPaid = mine ? S.exps.filter(x => x.kind === 'exp' && x.payer === mine.id).reduce((s2, x) => s2 + Number(x.base_cents), 0) : 0;
     body = `
+      ${mine ? `<div class="seg" id="lf" style="margin-bottom:10px"><button data-f="1" class="${onlyMine ? 'on' : ''}">Meine</button><button data-f="0" class="${onlyMine ? '' : 'on'}">Alle</button></div>
+      ${onlyMine ? `<p class="muted small" style="margin:-2px 2px 10px">Du hast bisher <b>${fmt(myPaid, cur)}</b> bezahlt.</p>` : ''}` : ''}
       ${S.exps.length > 6 ? `<input id="q" type="search" placeholder="Suchen" value="${esc(S.q)}" style="margin-bottom:12px">` : ''}
       ${rows.length ? `<div class="card list">${rows.map(x => x.kind === 'pay' ? `
         <div class="item" data-e="${esc(x.id)}"><span class="dot" style="background:var(--ok)">⇄</span><div class="grow"><b>${esc(person(x.payer).name)} → ${esc(person(x.to_person).name)}</b><div class="muted small">Ausgleich · ${fmtDate(x.spent_on)}</div></div><span class="amt">${fmt(x.base_cents, cur)}</span></div>` : `
         <div class="item" data-e="${esc(x.id)}">${dot(person(x.payer).name, x.payer)}<div class="grow"><b>${esc(x.title || catName(x.category))}${x.receipt ? ' <span title="Beleg" aria-label="mit Beleg">📎</span>' : ''}</b><div class="muted small">${esc(person(x.payer).name)} hat bezahlt · ${fmtDate(x.spent_on)}${x.shares && x.shares._m === 'x' ? ' · einzeln' : ''}${x.currency !== cur ? ` · ${fmtNum(x.amount)} ${esc(x.currency)}` : ''}</div></div><span class="amt">${fmt(x.base_cents, cur)}</span></div>`).join('')}</div>`
-      : `<div class="card center pad"><p><b>${S.exps.length ? 'Nichts gefunden.' : 'Noch keine Ausgaben.'}</b></p>${S.exps.length ? '' : '<p class="muted">Tipp unten rechts auf das Plus, um die erste einzutragen.</p>'}</div>`}`;
+      : `<div class="card center pad"><p><b>${q ? 'Nichts gefunden.' : onlyMine && S.exps.length ? 'Du hast noch nichts bezahlt.' : 'Noch keine Ausgaben.'}</b></p>${q ? '' : '<p class="muted">Tipp unten rechts auf das Plus, um etwas einzutragen.</p>'}</div>`}`;
   } else if (S.tripTab === 'settle') {
     const tr = debts;
     const isMe = id => mine && id === mine.id;
@@ -308,7 +313,8 @@ function renderTrip() {
     <div class="hero"><div class="muted small">Gesamtkosten</div><div class="big">${fmt(total, cur)}</div><div style="margin-top:6px">${status}</div></div>
     <div class="seg"><button data-t="list" class="${S.tripTab==='list'?'on':''}">Ausgaben</button><button data-t="settle" class="${S.tripTab==='settle'?'on':''}">Abrechnen</button><button data-t="people" class="${S.tripTab==='people'?'on':''}">Leute</button></div>
     ${body}`;
-  view.querySelectorAll('.seg button').forEach(b => b.onclick = () => { S.tripTab = b.dataset.t; saveNav(); renderTrip(); });
+  view.querySelectorAll('.seg [data-t]').forEach(b => b.onclick = () => { S.tripTab = b.dataset.t; saveNav(); renderTrip(); });
+  view.querySelectorAll('#lf [data-f]').forEach(b => b.onclick = () => { store.set('listMine', b.dataset.f === '1'); renderTrip(); });
   view.querySelectorAll('[data-e]').forEach(el => el.onclick = () => expenseSheet(S.exps.find(x => x.id === el.dataset.e)));
   const q = $('#q'); if (q) q.oninput = () => { S.q = q.value; const pos = q.selectionStart; renderTrip(); const n = $('#q'); n.focus(); n.setSelectionRange(pos, pos); };
   view.querySelectorAll('[data-paid]').forEach(b => b.onclick = () => markPaid(view._transfers[b.dataset.paid]));
