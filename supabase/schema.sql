@@ -140,10 +140,10 @@ grant execute on function public.create_trip(text, text, text, text[]) to authen
 grant execute on function public.trip_preview(text) to authenticated;
 grant execute on function public.join_trip(text, uuid, text) to authenticated;
 grant execute on function public.leave_trip(uuid) to authenticated;
-revoke execute on function public.create_trip(text, text, text, text[]) from anon;
-revoke execute on function public.trip_preview(text) from anon;
-revoke execute on function public.join_trip(text, uuid, text) from anon;
-revoke execute on function public.leave_trip(uuid) from anon;
+revoke execute on function public.create_trip(text, text, text, text[]) from public, anon;
+revoke execute on function public.trip_preview(text) from public, anon;
+revoke execute on function public.join_trip(text, uuid, text) from public, anon;
+revoke execute on function public.leave_trip(uuid) from public, anon;
 
 -- Live-Updates
 do $$ begin
