@@ -139,6 +139,37 @@ async function it(lat: number, lng: number, rad: number): Promise<Station[]> {
   return nearest(all.map((s) => ({ ...s, dist: km(lat, lng, s.lat, s.lng) })), rad);
 }
 
+// ---------- Adresse <-> Koordinaten: Photon (OpenStreetMap-Daten), sonst Nominatim ----------
+type Geo = { lat: number; lng: number; place: string; country: string };
+const photonPlace = (p: Record<string, string>) =>
+  [p.street ? [p.street, p.housenumber].filter(Boolean).join(' ') : p.name, p.city || p.town || p.village, p.country]
+    .filter(Boolean).filter((v, i, a) => a.indexOf(v) === i).join(', ');
+async function search(q: string): Promise<Geo | null> {
+  try {
+    const r = await get('https://photon.komoot.io/api/?limit=1&lang=de&q=' + encodeURIComponent(q), {}, 8000);
+    const f = r.ok ? (await r.json()).features?.[0] : null;
+    if (f) return { lng: f.geometry.coordinates[0], lat: f.geometry.coordinates[1], place: photonPlace(f.properties || {}), country: String(f.properties?.countrycode || '').toLowerCase() };
+  } catch { /* weiter mit Nominatim */ }
+  try {
+    const r = await get('https://nominatim.openstreetmap.org/search?format=jsonv2&limit=1&addressdetails=1&q=' + encodeURIComponent(q), {}, 8000);
+    const g = r.ok ? await r.json() : [];
+    if (g.length) return { lat: Number(g[0].lat), lng: Number(g[0].lon), place: g[0].display_name || '', country: g[0].address?.country_code || '' };
+  } catch { /* nichts gefunden */ }
+  return null;
+}
+async function reverse(lat: number, lng: number): Promise<Geo> {
+  try {
+    const r = await get(`https://photon.komoot.io/reverse?lang=de&lat=${lat}&lon=${lng}`, {}, 8000);
+    const f = r.ok ? (await r.json()).features?.[0] : null;
+    if (f?.properties?.countrycode) return { lat, lng, place: photonPlace(f.properties), country: String(f.properties.countrycode).toLowerCase() };
+  } catch { /* weiter mit Nominatim */ }
+  try {
+    const r = await get(`https://nominatim.openstreetmap.org/reverse?format=jsonv2&zoom=14&addressdetails=1&lat=${lat}&lon=${lng}`, {}, 8000);
+    const g = r.ok ? await r.json() : {};
+    return { lat, lng, place: g.display_name || '', country: g.address?.country_code || '' };
+  } catch { return { lat, lng, place: '', country: '' }; }
+}
+
 const SOURCES: Record<string, (lat: number, lng: number, rad: number) => Promise<Station[]>> = { de, fr, es, it };
 
 export async function handle(req: Request) {
@@ -149,17 +180,14 @@ export async function handle(req: Request) {
     let lat: number, lng: number, place = '', country = '';
     if (Number.isFinite(Number(body.lat)) && Number.isFinite(Number(body.lng)) && body.lat !== null && body.lat !== undefined) {
       lat = Number(body.lat); lng = Number(body.lng);
-      const g = await get(`https://nominatim.openstreetmap.org/reverse?format=jsonv2&zoom=14&addressdetails=1&lat=${lat}&lon=${lng}`);
-      const gj = g.ok ? await g.json() : {};
-      place = gj.display_name || ''; country = gj.address?.country_code || '';
+      const g = await reverse(lat, lng);
+      place = g.place; country = g.country;
     } else {
       const q = String(body.address || '').trim().slice(0, 200);
       if (!q) return json({ error: 'noaddress' }, 400);
-      const g = await get('https://nominatim.openstreetmap.org/search?format=jsonv2&limit=1&addressdetails=1&q=' + encodeURIComponent(q));
-      const gj = g.ok ? await g.json() : [];
-      if (!gj.length) return json({ error: 'notfound' }, 404);
-      lat = Number(gj[0].lat); lng = Number(gj[0].lon);
-      place = gj[0].display_name || ''; country = gj[0].address?.country_code || '';
+      const g = await search(q);
+      if (!g) return json({ error: 'notfound' }, 404);
+      ({ lat, lng, place, country } = g);
     }
     const src = SOURCES[country];
     if (!src) return json({ error: 'country', country, place }, 200);
