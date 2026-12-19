@@ -1,0 +1,6 @@
+{
+  "appId": "de.urlaubskasse.app",
+  "appName": "Urlaubskasse",
+  "webDir": "www",
+  "android": { "allowMixedContent": false }
+}

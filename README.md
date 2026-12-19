@@ -1,0 +1,28 @@
+# Urlaubskasse
+
+App, um Urlaubskosten unter Freunden fair aufzuteilen. Android als installierbare App (APK), iPhone als Web-App zum Home-Bildschirm.
+
+## Was sie kann (Version 0.1)
+
+- Konto mit E-Mail und Passwort
+- Reisen anlegen, Freunde per Einladungscode dazuholen (auch Leute ohne App lassen sich eintragen und später zuordnen)
+- Ausgaben in Sekunden eintragen, auch in Fremdwährung (Tageskurs der EZB wird automatisch geholt, lässt sich überschreiben)
+- Flexibel aufteilen: einzelne Leute rausnehmen, Anteile erhöhen (z. B. Paar zählt doppelt)
+- Abrechnung mit möglichst wenig Überweisungen, „Erledigt“ trägt den Ausgleich ein
+- Live-Aktualisierung, wenn jemand anderes etwas einträgt
+- Währungsrechner, funktioniert mit den zuletzt geladenen Kursen auch offline
+
+Geplant: Finanzbereich (Watchlist mit Aktienkursen, Investmentideen), privat für jeden.
+
+## Aufbau
+
+- `www/` die App (HTML, CSS, JavaScript ohne Build-Schritt)
+- `supabase/schema.sql` Datenbank, Zugriffsregeln und Funktionen; einmal im Supabase SQL Editor ausführen
+- `android/` Capacitor-Projekt für die Android-App
+- `.github/workflows/build.yml` baut bei jedem Push die APK (Download unter Releases → „latest“) und veröffentlicht `www/` auf GitHub Pages
+
+## Lokal ansehen
+
+```
+npx serve www
+```

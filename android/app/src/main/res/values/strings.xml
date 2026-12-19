@@ -1,0 +1,7 @@
+<?xml version='1.0' encoding='utf-8'?>
+<resources>
+    <string name="app_name">Urlaubskasse</string>
+    <string name="title_activity_main">Urlaubskasse</string>
+    <string name="package_name">de.urlaubskasse.app</string>
+    <string name="custom_url_scheme">de.urlaubskasse.app</string>
+</resources>

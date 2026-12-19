@@ -1,0 +1,554 @@
+// Urlaubskasse: Geld im Urlaub fair aufteilen.
+{
+const C = window.APP_CONFIG;
+const sb = window.supabase.createClient(C.supabaseUrl, C.supabaseKey, {
+  auth: { persistSession: true, autoRefreshToken: true, detectSessionInUrl: false }
+});
+
+// ---------- kleine Helfer ----------
+const $ = s => document.querySelector(s);
+const view = $('#view');
+const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const today = () => { const d = new Date(); return `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}-${String(d.getDate()).padStart(2,'0')}`; };
+const fmt = (cents, cur) => { try { return new Intl.NumberFormat('de-DE', { style:'currency', currency:cur }).format(cents/100); } catch { return (cents/100).toFixed(2).replace('.', ',') + ' ' + cur; } };
+const fmtNum = (n, d=2) => Number(n).toLocaleString('de-DE', { minimumFractionDigits:d, maximumFractionDigits:d });
+const parseNum = s => { s = String(s).trim().replace(/\s/g,''); if (s.includes(',')) s = s.replace(/\./g,'').replace(',', '.'); const n = Number(s); return isFinite(n) ? n : NaN; };
+const fmtDate = d => new Date(d + 'T12:00:00').toLocaleDateString('de-DE', { day:'numeric', month:'short' });
+const initials = n => esc((n || '?').trim().slice(0, 2).toUpperCase());
+const hue = s => { let h = 0; for (const c of String(s)) h = (h * 31 + c.charCodeAt(0)) % 360; return h; };
+const dot = (name, id) => `<span class="dot" style="background:hsl(${hue(id||name)} 55% 45%)">${initials(name)}</span>`;
+const store = {
+  get(k, d) { try { return JSON.parse(localStorage.getItem(k)) ?? d; } catch { return d; } },
+  set(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); } catch {} }
+};
+
+const CATS = [['essen','Essen & Trinken','🍽'],['unterkunft','Unterkunft','🏠'],['transport','Transport','🚗'],['einkauf','Einkauf','🛒'],['aktivitaet','Aktivitäten','🎟'],['sonst','Sonstiges','•']];
+const catName = k => (CATS.find(c => c[0] === k) || CATS[5])[1];
+const CURS = ['EUR','USD','GBP','CHF','TRY','THB','HRK','PLN','CZK','HUF','SEK','NOK','DKK','JPY','AUD','CAD','MXN','BRL','ZAR','IDR','INR','CNY','KRW','SGD','NZD','ILS','RON','BGN','ISK','PHP','MYR','HKD'];
+
+let toastTimer;
+function toast(msg, actionLabel, action) {
+  const t = $('#toast');
+  t.innerHTML = `<span>${esc(msg)}</span>` + (actionLabel ? `<button>${esc(actionLabel)}</button>` : '');
+  t.hidden = false;
+  if (actionLabel) t.querySelector('button').onclick = () => { t.hidden = true; action(); };
+  clearTimeout(toastTimer); toastTimer = setTimeout(() => t.hidden = true, actionLabel ? 6000 : 3000);
+}
+function errText(e) {
+  const m = (e && (e.message || e.error_description)) || String(e);
+  if (/Invalid login/i.test(m)) return 'E-Mail oder Passwort stimmt nicht.';
+  if (/already registered/i.test(m)) return 'Für diese E-Mail gibt es schon ein Konto. Melde dich an.';
+  if (/Password should be/i.test(m)) return 'Das Passwort muss mindestens 6 Zeichen haben.';
+  if (/Email not confirmed/i.test(m)) return 'Bitte bestätige zuerst deine E-Mail (Link im Postfach).';
+  if (/code not found/i.test(m)) return 'Diesen Code gibt es nicht.';
+  if (/person taken/i.test(m)) return 'Diese Person ist schon vergeben.';
+  if (/Failed to fetch|NetworkError|network/i.test(m)) return 'Keine Verbindung. Bitte Internet prüfen.';
+  return m;
+}
+
+// ---------- Sheet (Dialog von unten) ----------
+const sheet = $('#sheet');
+function openSheet(html) {
+  sheet.querySelector('.sheet-card').innerHTML = html;
+  sheet.hidden = false;
+  return sheet.querySelector('.sheet-card');
+}
+function closeSheet() { sheet.hidden = true; sheet.querySelector('.sheet-card').innerHTML = ''; }
+sheet.querySelector('.sheet-bg').onclick = closeSheet;
+
+// ---------- Zustand ----------
+const S = { user: null, tab: 'trips', trip: null, people: [], exps: [], tripTab: 'list', channel: null, q: '' };
+
+// ---------- Kopf und Navigation ----------
+function header(title, back) {
+  $('#title').textContent = title;
+  $('#back').hidden = !back;
+  $('#back').onclick = back || null;
+  $('#menu').hidden = !S.user;
+}
+document.querySelectorAll('#tabs button').forEach(b => b.onclick = () => { S.tab = b.dataset.tab; leaveTrip(); route(); });
+$('#menu').onclick = () => { S.tab = 'more'; leaveTrip(); route(); };
+
+function route() {
+  document.querySelectorAll('#tabs button').forEach(b => b.classList.toggle('on', b.dataset.tab === S.tab));
+  $('#tabs').hidden = !S.user;
+  document.querySelector('.fab')?.remove();
+  if (!S.user) return renderAuth();
+  if (S.trip) return renderTrip();
+  if (S.tab === 'fx') return renderFx();
+  if (S.tab === 'more') return renderMore();
+  return renderTrips();
+}
+
+// ---------- Anmeldung ----------
+function renderAuth(mode = 'login') {
+  header('Urlaubskasse');
+  view.innerHTML = `
+    <div class="hero"><div class="big">Urlaubskasse</div><p class="muted">Ausgaben eintragen, fair aufteilen, am Ende mit möglichst wenig Überweisungen abrechnen.</p></div>
+    <div class="card">
+      <div class="seg"><button data-m="login" class="${mode==='login'?'on':''}">Anmelden</button><button data-m="signup" class="${mode==='signup'?'on':''}">Neues Konto</button></div>
+      <form id="authForm">
+        ${mode==='signup' ? '<label for="aName">Dein Name</label><input id="aName" autocomplete="nickname" required maxlength="40">' : ''}
+        <label for="aMail">E-Mail</label><input id="aMail" type="email" autocomplete="email" required>
+        <label for="aPw">Passwort</label><input id="aPw" type="password" autocomplete="${mode==='signup'?'new-password':'current-password'}" required minlength="6">
+        <div id="aErr" class="err"></div>
+        <button class="btn block" style="margin-top:16px">${mode==='signup'?'Konto anlegen':'Anmelden'}</button>
+      </form>
+    </div>`;
+  view.querySelectorAll('.seg button').forEach(b => b.onclick = () => renderAuth(b.dataset.m));
+  $('#authForm').onsubmit = async e => {
+    e.preventDefault();
+    const btn = e.target.querySelector('.btn'); btn.disabled = true; $('#aErr').textContent = '';
+    const email = $('#aMail').value.trim(), password = $('#aPw').value;
+    try {
+      if (mode === 'signup') {
+        const { data, error } = await sb.auth.signUp({ email, password, options: { data: { name: $('#aName').value.trim() } } });
+        if (error) throw error;
+        if (!data.session) { $('#aErr').textContent = 'Fast geschafft: Bestätige den Link in deiner E-Mail und melde dich dann an.'; btn.disabled = false; return; }
+      } else {
+        const { error } = await sb.auth.signInWithPassword({ email, password });
+        if (error) throw error;
+      }
+    } catch (err) { $('#aErr').textContent = errText(err); btn.disabled = false; }
+  };
+}
+const myName = () => S.user?.user_metadata?.name || (S.user?.email || '').split('@')[0];
+
+// ---------- Reisen-Liste ----------
+async function renderTrips() {
+  header('Meine Reisen');
+  view.innerHTML = `<p class="muted center pad">Lädt …</p>`;
+  const { data, error } = await sb.from('trips').select('id,name,currency,created_at').order('created_at', { ascending: false });
+  if (S.trip || S.tab !== 'trips') return;
+  if (error) { view.innerHTML = `<div class="card"><p class="err">${esc(errText(error))}</p><button class="btn alt" id="retry">Nochmal versuchen</button></div>`; $('#retry').onclick = route; return; }
+  view.innerHTML = `
+    <div class="grid2" style="margin-bottom:14px">
+      <button class="btn" id="newTrip">Neue Reise</button>
+      <button class="btn alt" id="joinTrip">Mit Code beitreten</button>
+    </div>
+    ${data.length ? `<div class="card list">${data.map(t => `
+      <div class="item" data-id="${esc(t.id)}">${dot(t.name, t.id)}<div class="grow"><b>${esc(t.name)}</b><div class="muted small">${esc(t.currency)}</div></div><span class="muted">›</span></div>`).join('')}</div>`
+    : `<div class="card center pad"><p><b>Noch keine Reise.</b></p><p class="muted">Leg eine neue Reise an oder tritt mit dem Code bei, den dir jemand geschickt hat.</p></div>`}`;
+  view.querySelectorAll('.item').forEach(el => el.onclick = () => openTrip(el.dataset.id));
+  $('#newTrip').onclick = newTripSheet;
+  $('#joinTrip').onclick = () => joinSheet();
+}
+
+function newTripSheet() {
+  const card = openSheet(`
+    <h3>Neue Reise</h3>
+    <form id="ntForm">
+      <label for="ntName">Name der Reise</label><input id="ntName" required maxlength="80" placeholder="z. B. Kroatien 2027">
+      <label for="ntCur">Währung, in der abgerechnet wird</label>
+      <select id="ntCur">${CURS.map(c => `<option${c==='EUR'?' selected':''}>${c}</option>`).join('')}</select>
+      <label for="ntMe">Dein Name in dieser Reise</label><input id="ntMe" required maxlength="40" value="${esc(myName())}">
+      <label for="ntOthers">Wer kommt noch mit? (ein Name pro Zeile)</label>
+      <textarea id="ntOthers" rows="4" placeholder="Ali&#10;Sara&#10;Jonas"></textarea>
+      <p class="muted small">Die anderen brauchen die App nicht sofort. Sie können später mit dem Code beitreten und sich ihrem Namen zuordnen.</p>
+      <div id="ntErr" class="err"></div>
+      <button class="btn block" style="margin-top:10px">Reise anlegen</button>
+    </form>`);
+  card.querySelector('#ntName').focus();
+  card.querySelector('#ntForm').onsubmit = async e => {
+    e.preventDefault();
+    const btn = e.target.querySelector('.btn'); btn.disabled = true;
+    const others = card.querySelector('#ntOthers').value.split(/\n|,/).map(s => s.trim()).filter(Boolean);
+    const { data, error } = await sb.rpc('create_trip', { p_name: card.querySelector('#ntName').value, p_currency: card.querySelector('#ntCur').value, p_my_name: card.querySelector('#ntMe').value, p_others: others });
+    if (error) { card.querySelector('#ntErr').textContent = errText(error); btn.disabled = false; return; }
+    closeSheet(); openTrip(data);
+  };
+}
+
+function joinSheet(code = '') {
+  const card = openSheet(`
+    <h3>Reise beitreten</h3>
+    <form id="jForm"><label for="jCode">Einladungscode</label><input id="jCode" required maxlength="6" autocapitalize="characters" autocomplete="off" value="${esc(code)}" style="text-transform:uppercase;letter-spacing:3px;font-weight:700">
+    <div id="jErr" class="err"></div><button class="btn block" style="margin-top:14px">Weiter</button></form>
+    <div id="jPick"></div>`);
+  card.querySelector('#jCode').focus();
+  card.querySelector('#jForm').onsubmit = async e => {
+    e.preventDefault();
+    const c = card.querySelector('#jCode').value.trim().toUpperCase();
+    const { data, error } = await sb.rpc('trip_preview', { p_code: c });
+    if (error || !data) { card.querySelector('#jErr').textContent = error ? errText(error) : 'Diesen Code gibt es nicht.'; return; }
+    card.querySelector('#jForm').hidden = true;
+    const free = data.people.filter(p => !p.taken);
+    card.querySelector('#jPick').innerHTML = `
+      <p><b>${esc(data.name)}</b></p><p class="muted">Wer bist du in dieser Reise?</p>
+      <div class="list">${free.map(p => `<div class="item" data-p="${esc(p.id)}">${dot(p.name, p.id)}<b class="grow">${esc(p.name)}</b><span class="muted">›</span></div>`).join('')}</div>
+      <label for="jNew">Oder neu dazukommen als</label><input id="jNew" maxlength="40" value="${esc(myName())}">
+      <div id="jErr2" class="err"></div>
+      <button class="btn block alt" id="jNewBtn" style="margin-top:10px">Neu dazukommen</button>`;
+    const join = async (person, name) => {
+      const r = await sb.rpc('join_trip', { p_code: c, p_person: person, p_name: name });
+      if (r.error) { card.querySelector('#jErr2').textContent = errText(r.error); return; }
+      closeSheet(); openTrip(r.data);
+    };
+    card.querySelectorAll('[data-p]').forEach(el => el.onclick = () => join(el.dataset.p, null));
+    card.querySelector('#jNewBtn').onclick = () => { const n = card.querySelector('#jNew').value.trim(); if (n) join(null, n); };
+  };
+}
+
+// ---------- Eine Reise ----------
+async function openTrip(id) {
+  leaveTrip();
+  S.trip = { id }; S.tripTab = 'list'; S.q = '';
+  view.innerHTML = `<p class="muted center pad">Lädt …</p>`;
+  header('…', () => { leaveTrip(); route(); });
+  await loadTrip();
+  if (!S.trip) return;
+  S.channel = sb.channel('trip-' + id)
+    .on('postgres_changes', { event: '*', schema: 'public', table: 'expenses', filter: 'trip_id=eq.' + id }, () => reloadSoon())
+    .on('postgres_changes', { event: '*', schema: 'public', table: 'trip_people', filter: 'trip_id=eq.' + id }, () => reloadSoon())
+    .subscribe();
+  route();
+}
+let reloadTimer;
+function reloadSoon() { clearTimeout(reloadTimer); reloadTimer = setTimeout(async () => { if (!S.trip) return; await loadTrip(); if (S.trip && sheet.hidden) renderTrip(); }, 300); }
+function leaveTrip() { if (S.channel) sb.removeChannel(S.channel); S.channel = null; S.trip = null; }
+
+async function loadTrip() {
+  const id = S.trip.id;
+  const [t, p, e] = await Promise.all([
+    sb.from('trips').select('*').eq('id', id).single(),
+    sb.from('trip_people').select('*').eq('trip_id', id).order('created_at'),
+    sb.from('expenses').select('*').eq('trip_id', id).order('spent_on', { ascending: false }).order('created_at', { ascending: false })
+  ]);
+  if (!S.trip || S.trip.id !== id) return;
+  if (t.error) { toast(errText(t.error)); leaveTrip(); route(); return; }
+  S.trip = t.data; S.people = p.data || []; S.exps = e.data || [];
+}
+const person = id => S.people.find(p => p.id === id) || { name: '?', id };
+const me = () => S.people.find(p => p.user_id === S.user.id);
+
+// Salden in Cent der Reisewaehrung
+function balances() {
+  const bal = Object.fromEntries(S.people.map(p => [p.id, 0]));
+  const spent = Object.fromEntries(S.people.map(p => [p.id, 0]));
+  for (const x of S.exps) {
+    const c = Number(x.base_cents);
+    if (x.kind === 'pay') { bal[x.payer] = (bal[x.payer] || 0) + c; bal[x.to_person] = (bal[x.to_person] || 0) - c; continue; }
+    bal[x.payer] = (bal[x.payer] || 0) + c;
+    for (const [pid, share] of split(c, x.shares)) { bal[pid] = (bal[pid] || 0) - share; spent[pid] = (spent[pid] || 0) + share; }
+  }
+  return { bal, spent };
+}
+function split(cents, shares) {
+  const ent = Object.entries(shares || {}).filter(([, n]) => n > 0).sort(([a], [b]) => a < b ? -1 : 1);
+  const total = ent.reduce((s, [, n]) => s + Number(n), 0);
+  if (!total) return [];
+  let rest = cents;
+  const out = ent.map(([pid, n]) => { const v = Math.floor(cents * n / total); rest -= v; return [pid, v]; });
+  for (let i = 0; rest > 0; i = (i + 1) % out.length, rest--) out[i][1]++;
+  return out;
+}
+function settle(bal) {
+  const debt = [], cred = [];
+  for (const [id, v] of Object.entries(bal)) { if (v < 0) debt.push([id, -v]); else if (v > 0) cred.push([id, v]); }
+  debt.sort((a, b) => b[1] - a[1]); cred.sort((a, b) => b[1] - a[1]);
+  const out = []; let i = 0, j = 0;
+  while (i < debt.length && j < cred.length) {
+    const v = Math.min(debt[i][1], cred[j][1]);
+    if (v > 0) out.push({ from: debt[i][0], to: cred[j][0], cents: v });
+    debt[i][1] -= v; cred[j][1] -= v;
+    if (!debt[i][1]) i++; if (!cred[j][1]) j++;
+  }
+  return out;
+}
+
+function renderTrip() {
+  const t = S.trip, cur = t.currency;
+  header(t.name, () => { leaveTrip(); route(); });
+  const { bal, spent } = balances();
+  const total = S.exps.filter(x => x.kind === 'exp').reduce((s, x) => s + Number(x.base_cents), 0);
+  const mine = me(); const myBal = mine ? bal[mine.id] || 0 : 0;
+  const status = !mine ? '' : myBal > 0 ? `Du bekommst <b>${fmt(myBal, cur)}</b>` : myBal < 0 ? `Du schuldest <b>${fmt(-myBal, cur)}</b>` : 'Du bist ausgeglichen';
+  let body = '';
+  if (S.tripTab === 'list') {
+    const q = S.q.toLowerCase();
+    const rows = S.exps.filter(x => !q || (x.title || '').toLowerCase().includes(q) || person(x.payer).name.toLowerCase().includes(q));
+    body = `
+      ${S.exps.length > 6 ? `<input id="q" type="search" placeholder="Suchen" value="${esc(S.q)}" style="margin-bottom:12px">` : ''}
+      ${rows.length ? `<div class="card list">${rows.map(x => x.kind === 'pay' ? `
+        <div class="item" data-e="${esc(x.id)}"><span class="dot" style="background:var(--ok)">⇄</span><div class="grow"><b>${esc(person(x.payer).name)} → ${esc(person(x.to_person).name)}</b><div class="muted small">Ausgleich · ${fmtDate(x.spent_on)}</div></div><span class="amt">${fmt(x.base_cents, cur)}</span></div>` : `
+        <div class="item" data-e="${esc(x.id)}">${dot(person(x.payer).name, x.payer)}<div class="grow"><b>${esc(x.title || catName(x.category))}</b><div class="muted small">${esc(person(x.payer).name)} hat bezahlt · ${fmtDate(x.spent_on)}${x.currency !== cur ? ` · ${fmtNum(x.amount)} ${esc(x.currency)}` : ''}</div></div><span class="amt">${fmt(x.base_cents, cur)}</span></div>`).join('')}</div>`
+      : `<div class="card center pad"><p><b>${S.exps.length ? 'Nichts gefunden.' : 'Noch keine Ausgaben.'}</b></p>${S.exps.length ? '' : '<p class="muted">Tipp unten rechts auf das Plus, um die erste einzutragen.</p>'}</div>`}`;
+  } else if (S.tripTab === 'settle') {
+    const max = Math.max(1, ...Object.values(bal).map(Math.abs));
+    const tr = settle(bal);
+    body = `
+      <h2>Wer zahlt wem</h2>
+      <div class="card">${tr.length ? tr.map((x, i) => `
+        <div class="transfer"><div class="grow"><b>${esc(person(x.from).name)}</b> <span class="muted">zahlt an</span> <b>${esc(person(x.to).name)}</b><div class="big-amount" style="font-size:22px">${fmt(x.cents, cur)}</div></div>
+        <button class="btn sm" data-paid="${i}">Erledigt</button></div>`).join('') : '<p class="center muted">Alles ausgeglichen. Niemand schuldet jemandem etwas.</p>'}</div>
+      <p class="muted small">Das sind so wenige Überweisungen wie möglich. Tipp auf „Erledigt“, wenn das Geld geflossen ist.</p>
+      <h2>Kontostand pro Person</h2>
+      <div class="card">${S.people.map(p => { const v = bal[p.id] || 0, w = Math.abs(v) / max * 50; return `
+        <div class="bal"><b style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${esc(p.name)}</b>
+        <div class="bar"><i style="${v >= 0 ? `left:50%;width:${w}%;background:var(--ok)` : `right:50%;width:${w}%;background:var(--bad)`}"></i></div>
+        <span class="amt ${v > 0 ? 'pos' : v < 0 ? 'neg' : 'muted'}">${v > 0 ? '+' : ''}${fmt(v, cur)}</span></div>`; }).join('')}</div>
+      <h2>Wer hat wie viel verbraucht</h2>
+      <div class="card">${S.people.map(p => `<div class="row" style="padding:6px 0"><span class="grow">${esc(p.name)}</span><span class="amt">${fmt(spent[p.id] || 0, cur)}</span></div>`).join('')}
+      <div class="row" style="padding:10px 0 0;border-top:1px solid var(--line);margin-top:6px"><b class="grow">Gesamt</b><b class="amt">${fmt(total, cur)}</b></div></div>
+      <button class="btn alt block" id="copySum">Abrechnung als Text kopieren</button>`;
+    view._transfers = tr;
+  } else {
+    body = `
+      <h2>Einladen</h2>
+      <div class="card center"><p class="muted">Schick deinen Freunden diesen Code. In der App tippen sie auf „Mit Code beitreten“.</p>
+      <div class="code" style="margin:10px 0 14px">${esc(t.invite_code)}</div>
+      <button class="btn" id="share">Code teilen</button></div>
+      <h2>Leute in dieser Reise</h2>
+      <div class="card list">${S.people.map(p => `<div class="item" data-pp="${esc(p.id)}">${dot(p.name, p.id)}<div class="grow"><b>${esc(p.name)}</b><div class="muted small">${p.user_id ? (p.user_id === S.user.id ? 'Das bist du' : 'Hat die App') : 'Noch nicht beigetreten'}</div></div><span class="muted">✎</span></div>`).join('')}</div>
+      <form id="addP" class="row"><input id="newP" placeholder="Name hinzufügen" maxlength="40" class="grow"><button class="btn">Dazu</button></form>
+      <h2>Reise</h2>
+      <div class="card"><div class="row"><span class="grow">Abrechnungswährung</span><b>${esc(cur)}</b></div></div>
+      <button class="btn danger block" id="leave">Reise verlassen</button>`;
+  }
+  view.innerHTML = `
+    <div class="hero"><div class="muted small">Gesamtkosten</div><div class="big">${fmt(total, cur)}</div><div style="margin-top:6px">${status}</div></div>
+    <div class="seg"><button data-t="list" class="${S.tripTab==='list'?'on':''}">Ausgaben</button><button data-t="settle" class="${S.tripTab==='settle'?'on':''}">Abrechnen</button><button data-t="people" class="${S.tripTab==='people'?'on':''}">Leute</button></div>
+    ${body}`;
+  view.querySelectorAll('.seg button').forEach(b => b.onclick = () => { S.tripTab = b.dataset.t; renderTrip(); });
+  view.querySelectorAll('[data-e]').forEach(el => el.onclick = () => expenseSheet(S.exps.find(x => x.id === el.dataset.e)));
+  const q = $('#q'); if (q) q.oninput = () => { S.q = q.value; const pos = q.selectionStart; renderTrip(); const n = $('#q'); n.focus(); n.setSelectionRange(pos, pos); };
+  view.querySelectorAll('[data-paid]').forEach(b => b.onclick = () => markPaid(view._transfers[b.dataset.paid]));
+  $('#copySum') && ($('#copySum').onclick = () => copyText(summaryText()));
+  $('#share') && ($('#share').onclick = () => shareCode());
+  view.querySelectorAll('[data-pp]').forEach(el => el.onclick = () => renamePerson(person(el.dataset.pp)));
+  $('#addP') && ($('#addP').onsubmit = async e => { e.preventDefault(); const n = $('#newP').value.trim(); if (!n) return; const { error } = await sb.from('trip_people').insert({ trip_id: t.id, name: n }); if (error) return toast(errText(error)); await loadTrip(); renderTrip(); });
+  $('#leave') && ($('#leave').onclick = leaveSheet);
+  document.querySelector('.fab')?.remove();
+  if (S.tripTab === 'list') {
+    const fab = document.createElement('button'); fab.className = 'fab'; fab.textContent = '+'; fab.setAttribute('aria-label', 'Ausgabe hinzufügen');
+    fab.onclick = () => expenseSheet(null); document.body.append(fab);
+  }
+}
+
+function summaryText() {
+  const cur = S.trip.currency, { bal } = balances(), tr = settle(bal);
+  const total = S.exps.filter(x => x.kind === 'exp').reduce((s, x) => s + Number(x.base_cents), 0);
+  return `${S.trip.name}: Abrechnung\nGesamtkosten: ${fmt(total, cur)}\n\n` +
+    (tr.length ? tr.map(x => `${person(x.from).name} zahlt ${fmt(x.cents, cur)} an ${person(x.to).name}`).join('\n') : 'Alles ausgeglichen.');
+}
+async function copyText(s) { try { await navigator.clipboard.writeText(s); toast('Kopiert'); } catch { toast('Kopieren ging nicht'); } }
+async function shareCode() {
+  const s = `Komm in unsere Reise „${S.trip.name}“ in der Urlaubskasse. Code: ${S.trip.invite_code}`;
+  if (navigator.share) { try { await navigator.share({ text: s }); return; } catch (e) { if (e.name === 'AbortError') return; } }
+  copyText(s);
+}
+
+async function markPaid(x) {
+  const { error } = await sb.from('expenses').insert({ trip_id: S.trip.id, kind: 'pay', title: 'Ausgleich', amount: x.cents / 100, currency: S.trip.currency, rate: 1, base_cents: x.cents, payer: x.from, to_person: x.to, shares: {}, category: 'sonst', spent_on: today() });
+  if (error) return toast(errText(error));
+  await loadTrip(); renderTrip(); toast('Als bezahlt eingetragen');
+}
+
+function renamePerson(p) {
+  const card = openSheet(`<h3>Person bearbeiten</h3><form id="rp"><label for="rpN">Name</label><input id="rpN" maxlength="40" value="${esc(p.name)}" required>
+    <div id="rpE" class="err"></div><button class="btn block" style="margin-top:14px">Speichern</button></form>
+    ${!p.user_id ? '<button class="btn danger block" id="rpDel" style="margin-top:10px">Person entfernen</button>' : ''}`);
+  card.querySelector('#rp').onsubmit = async e => {
+    e.preventDefault();
+    const { error } = await sb.from('trip_people').update({ name: card.querySelector('#rpN').value.trim() }).eq('id', p.id);
+    if (error) { card.querySelector('#rpE').textContent = errText(error); return; }
+    closeSheet(); await loadTrip(); renderTrip();
+  };
+  const del = card.querySelector('#rpDel');
+  if (del) del.onclick = async () => {
+    const used = S.exps.some(x => x.payer === p.id || x.to_person === p.id || (x.shares && x.shares[p.id] > 0));
+    if (used) { card.querySelector('#rpE').textContent = 'Diese Person kommt in Ausgaben vor. Nimm sie dort zuerst raus.'; return; }
+    const { error } = await sb.from('trip_people').delete().eq('id', p.id);
+    if (error) { card.querySelector('#rpE').textContent = errText(error); return; }
+    closeSheet(); await loadTrip(); renderTrip();
+  };
+}
+
+function leaveSheet() {
+  const card = openSheet(`<h3>Reise verlassen?</h3><p class="muted">Du siehst die Reise dann nicht mehr. Deine Ausgaben bleiben für die anderen in der Abrechnung erhalten. Mit dem Code kannst du jederzeit wieder beitreten.</p>
+    <div class="grid2"><button class="btn alt" id="lNo">Abbrechen</button><button class="btn sun" id="lYes">Verlassen</button></div>`);
+  card.querySelector('#lNo').onclick = closeSheet;
+  card.querySelector('#lYes').onclick = async () => {
+    const { error } = await sb.rpc('leave_trip', { p_trip: S.trip.id });
+    if (error) return toast(errText(error));
+    closeSheet(); leaveTrip(); route();
+  };
+}
+
+// ---------- Ausgabe eintragen / bearbeiten ----------
+function expenseSheet(x) {
+  const t = S.trip, cur = t.currency, mine = me();
+  if (x && x.kind === 'pay') return paymentSheet(x);
+  const st = {
+    payer: x ? x.payer : (mine ? mine.id : S.people[0]?.id),
+    shares: x ? { ...x.shares } : Object.fromEntries(S.people.map(p => [p.id, 1])),
+    currency: x ? x.currency : (store.get('lastCur:' + t.id, cur)),
+    rate: x ? Number(x.rate) : 1, rateTouched: !!x
+  };
+  const card = openSheet(`
+    <h3>${x ? 'Ausgabe bearbeiten' : 'Neue Ausgabe'}</h3>
+    <form id="ef">
+      <label for="eAmt">Betrag</label>
+      <div class="row"><input id="eAmt" inputmode="decimal" class="grow big-amount" required placeholder="0,00" value="${x ? fmtNum(x.amount) : ''}">
+      <select id="eCur" style="width:96px">${[...new Set([cur, ...CURS])].map(c => `<option${c === st.currency ? ' selected' : ''}>${c}</option>`).join('')}</select></div>
+      <div id="eRateBox" hidden><label for="eRate">Kurs: 1 ${esc(cur)} = … <span id="eCurName"></span></label><input id="eRate" inputmode="decimal"><div class="muted small" id="eConv"></div></div>
+      <label for="eTitle">Wofür?</label><input id="eTitle" maxlength="120" placeholder="z. B. Abendessen" value="${esc(x ? x.title : '')}">
+      <label>Wer hat bezahlt?</label><div class="chips" id="ePayer"></div>
+      <label>Für wen? <span class="muted small">(Plus heißt: zählt doppelt, z. B. für ein Paar)</span></label>
+      <div class="chips" id="eShares"></div>
+      <div class="row" style="margin-top:8px"><button type="button" class="btn sm alt" id="eAll">Alle</button><button type="button" class="btn sm alt" id="eNone">Keiner</button><span class="muted small grow" id="ePer"></span></div>
+      <div class="grid2"><div><label for="eCat">Kategorie</label><select id="eCat">${CATS.map(c => `<option value="${c[0]}"${(x ? x.category : 'essen') === c[0] ? ' selected' : ''}>${c[1]}</option>`).join('')}</select></div>
+      <div><label for="eDate">Datum</label><input id="eDate" type="date" value="${x ? x.spent_on : today()}"></div></div>
+      <div id="eErr" class="err"></div>
+      <button class="btn block" style="margin-top:16px">${x ? 'Speichern' : 'Eintragen'}</button>
+    </form>
+    ${x ? '<button class="btn danger block" id="eDel" style="margin-top:10px">Löschen</button>' : ''}`);
+  const q = s => card.querySelector(s);
+  const drawPayer = () => q('#ePayer').innerHTML = S.people.map(p => `<span class="chip ${st.payer === p.id ? 'on' : ''}"><button type="button" data-pay="${esc(p.id)}">${esc(p.name)}</button></span>`).join('');
+  const drawShares = () => {
+    q('#eShares').innerHTML = S.people.map(p => { const n = st.shares[p.id] || 0; return `<span class="chip ${n ? 'on' : ''}"><button type="button" data-tog="${esc(p.id)}">${esc(p.name)}${n > 1 ? ` <span class="n">×${n}</span>` : ''}</button>${n ? `<button type="button" class="pm" data-inc="${esc(p.id)}" aria-label="Anteil von ${esc(p.name)} erhöhen">+</button>` : ''}</span>`; }).join('');
+    updatePer();
+  };
+  const baseCents = () => { const a = parseNum(q('#eAmt').value); if (!(a > 0)) return 0; return Math.round(a / (st.currency === cur ? 1 : st.rate) * 100); };
+  const updatePer = () => {
+    const c = baseCents(), tot = Object.values(st.shares).reduce((s, n) => s + n, 0);
+    q('#ePer').textContent = c && tot ? `${fmt(Math.round(c / tot), cur)} pro Anteil` : '';
+    q('#eConv').textContent = c && st.currency !== cur ? `= ${fmt(c, cur)}` : '';
+  };
+  const showRate = async (fetchIt) => {
+    q('#eRateBox').hidden = st.currency === cur;
+    q('#eCurName').textContent = st.currency;
+    if (st.currency !== cur && fetchIt && !st.rateTouched) {
+      const r = await getRate(cur, st.currency, q('#eDate').value);
+      if (r) st.rate = r;
+    }
+    q('#eRate').value = st.currency === cur ? '' : fmtNum(st.rate, 4);
+    updatePer();
+  };
+  drawPayer(); drawShares(); showRate(!x);
+  q('#ePayer').onclick = e => { const b = e.target.closest('[data-pay]'); if (b) { st.payer = b.dataset.pay; drawPayer(); } };
+  q('#eShares').onclick = e => {
+    const tog = e.target.closest('[data-tog]'), inc = e.target.closest('[data-inc]');
+    if (tog) { const id = tog.dataset.tog; st.shares[id] = st.shares[id] ? 0 : 1; }
+    if (inc) { const id = inc.dataset.inc; st.shares[id] = (st.shares[id] || 0) >= 9 ? 1 : (st.shares[id] || 0) + 1; }
+    drawShares();
+  };
+  q('#eAll').onclick = () => { S.people.forEach(p => st.shares[p.id] = st.shares[p.id] || 1); drawShares(); };
+  q('#eNone').onclick = () => { st.shares = {}; drawShares(); };
+  q('#eAmt').oninput = updatePer;
+  q('#eCur').onchange = () => { st.currency = q('#eCur').value; st.rateTouched = false; showRate(true); };
+  q('#eRate').oninput = () => { const r = parseNum(q('#eRate').value); if (r > 0) { st.rate = r; st.rateTouched = true; } updatePer(); };
+  q('#eDate').onchange = () => { if (st.currency !== cur && !st.rateTouched) showRate(true); };
+  if (!x) q('#eAmt').focus();
+  q('#ef').onsubmit = async e => {
+    e.preventDefault();
+    const amount = parseNum(q('#eAmt').value), c = baseCents();
+    const shares = Object.fromEntries(Object.entries(st.shares).filter(([, n]) => n > 0));
+    const err = !(amount > 0) ? 'Bitte einen Betrag eingeben.' : !st.payer ? 'Wer hat bezahlt?' : !Object.keys(shares).length ? 'Für wen war es? Wähl mindestens eine Person.' : !c ? 'Kurs prüfen.' : '';
+    if (err) { q('#eErr').textContent = err; return; }
+    const btn = e.target.querySelector('.btn[class="btn block"]') || e.target.querySelector('button:last-child'); btn.disabled = true;
+    const row = { trip_id: t.id, kind: 'exp', title: q('#eTitle').value.trim(), amount: Math.round(amount * 100) / 100, currency: st.currency, rate: st.currency === cur ? 1 : st.rate, base_cents: c, payer: st.payer, to_person: null, shares, category: q('#eCat').value, spent_on: q('#eDate').value || today(), updated_at: new Date().toISOString() };
+    const r = x ? await sb.from('expenses').update(row).eq('id', x.id) : await sb.from('expenses').insert(row);
+    if (r.error) { q('#eErr').textContent = errText(r.error); btn.disabled = false; return; }
+    store.set('lastCur:' + t.id, st.currency);
+    closeSheet(); await loadTrip(); renderTrip(); toast(x ? 'Gespeichert' : 'Eingetragen');
+  };
+  if (x) q('#eDel').onclick = () => deleteExpense(x);
+}
+
+function paymentSheet(x) {
+  const cur = S.trip.currency;
+  const card = openSheet(`<h3>Ausgleich</h3><p><b>${esc(person(x.payer).name)}</b> hat <b>${fmt(x.base_cents, cur)}</b> an <b>${esc(person(x.to_person).name)}</b> gezahlt (${fmtDate(x.spent_on)}).</p>
+    <button class="btn danger block" id="pDel">Ausgleich löschen</button>`);
+  card.querySelector('#pDel').onclick = () => deleteExpense(x);
+}
+
+async function deleteExpense(x) {
+  const { error } = await sb.from('expenses').delete().eq('id', x.id);
+  if (error) return toast(errText(error));
+  closeSheet(); await loadTrip(); renderTrip();
+  toast('Gelöscht', 'Rückgängig', async () => {
+    const { error: e2 } = await sb.from('expenses').insert(x);
+    if (e2) return toast(errText(e2));
+    await loadTrip(); renderTrip();
+  });
+}
+
+// ---------- Wechselkurse (EZB-Referenzkurse ueber Frankfurter, offline zwischengespeichert) ----------
+async function getRates(base, date) {
+  const key = `rates:${base}:${date || 'latest'}`;
+  const cached = store.get(key, null);
+  if (cached && (date || Date.now() - cached.t < 6 * 3600e3)) return cached;
+  try {
+    const r = await fetch(`${C.ratesApi}/${date && date < today() ? date : 'latest'}?from=${base}`);
+    if (!r.ok) throw new Error(r.status);
+    const j = await r.json();
+    const v = { t: Date.now(), date: j.date, rates: { ...j.rates, [base]: 1 } };
+    store.set(key, v);
+    return v;
+  } catch { return cached || store.get(`rates:${base}:latest`, null); }
+}
+async function getRate(base, to, date) { const r = await getRates(base, date); return r?.rates?.[to] || null; }
+
+// ---------- Waehrungsrechner ----------
+async function renderFx() {
+  header('Währungsrechner');
+  const st = store.get('fx', { amt: '100', from: 'EUR', to: 'USD' });
+  view.innerHTML = `
+    <div class="card">
+      <label for="fxAmt">Betrag</label><input id="fxAmt" class="big-amount" inputmode="decimal" value="${esc(st.amt)}">
+      <div class="row" style="margin-top:10px">
+        <select id="fxFrom" class="grow">${CURS.map(c => `<option${c === st.from ? ' selected' : ''}>${c}</option>`).join('')}</select>
+        <button class="btn alt sm" id="fxSwap" aria-label="Tauschen">⇄</button>
+        <select id="fxTo" class="grow">${CURS.map(c => `<option${c === st.to ? ' selected' : ''}>${c}</option>`).join('')}</select>
+      </div>
+    </div>
+    <div class="hero center"><div class="big" id="fxOut">…</div><div class="muted small" id="fxInfo"></div></div>
+    <h2>Schnell-Tabelle</h2><div class="card" id="fxTable"></div>
+    <p class="muted small">Referenzkurse der Europäischen Zentralbank, werktags aktualisiert. Die zuletzt geladenen Kurse funktionieren auch ohne Internet. Wechselstuben und Banken rechnen mit Aufschlag.</p>`;
+  const calc = async () => {
+    const s = { amt: $('#fxAmt').value, from: $('#fxFrom').value, to: $('#fxTo').value };
+    store.set('fx', s);
+    const r = await getRates(s.from);
+    if (S.tab !== 'fx' || S.trip) return;
+    const rate = r?.rates?.[s.to], a = parseNum(s.amt);
+    if (!rate) { $('#fxOut').textContent = 'Kein Kurs'; $('#fxInfo').textContent = 'Für diese Währung gibt es gerade keinen Kurs, oder du bist offline.'; $('#fxTable').innerHTML = ''; return; }
+    $('#fxOut').textContent = a >= 0 ? `${fmtNum(a * rate)} ${s.to}` : '…';
+    $('#fxInfo').textContent = `1 ${s.from} = ${fmtNum(rate, 4)} ${s.to} · Stand ${new Date(r.date + 'T12:00:00').toLocaleDateString('de-DE')}`;
+    $('#fxTable').innerHTML = [1, 5, 10, 20, 50, 100, 500].map(v => `<div class="row" style="padding:6px 0;border-bottom:1px solid var(--line)"><span class="grow">${fmtNum(v, 0)} ${esc(s.from)}</span><b>${fmtNum(v * rate)} ${esc(s.to)}</b></div>`).join('');
+  };
+  $('#fxAmt').oninput = calc; $('#fxFrom').onchange = calc; $('#fxTo').onchange = calc;
+  $('#fxSwap').onclick = () => { const f = $('#fxFrom').value; $('#fxFrom').value = $('#fxTo').value; $('#fxTo').value = f; calc(); };
+  calc();
+}
+
+// ---------- Mehr / Konto ----------
+function renderMore() {
+  header('Mehr');
+  view.innerHTML = `
+    <div class="card"><div class="row">${dot(myName(), S.user.id)}<div class="grow"><b>${esc(myName())}</b><div class="muted small">${esc(S.user.email)}</div></div></div></div>
+    <form id="nameF" class="card"><label for="nm" style="margin-top:0">Dein Anzeigename</label><div class="row"><input id="nm" class="grow" maxlength="40" value="${esc(myName())}"><button class="btn">Speichern</button></div></form>
+    <h2>Bald dabei</h2>
+    <div class="card"><p style="margin-top:0"><b>Finanzen</b></p><p class="muted" style="margin-bottom:0">Watchlist mit Aktienkursen und eigene Investmentideen, privat für dich. Kommt in einer der nächsten Versionen.</p></div>
+    <button class="btn alt block" id="logout">Abmelden</button>
+    <p class="muted small center" style="margin-top:20px">Urlaubskasse · Version 0.1</p>`;
+  $('#nameF').onsubmit = async e => {
+    e.preventDefault();
+    const { data, error } = await sb.auth.updateUser({ data: { name: $('#nm').value.trim() } });
+    if (error) return toast(errText(error));
+    S.user = data.user; toast('Gespeichert'); renderMore();
+  };
+  $('#logout').onclick = async () => { await sb.auth.signOut(); };
+}
+
+// ---------- Start ----------
+sb.auth.onAuthStateChange((ev, session) => {
+  const u = session?.user || null;
+  const changed = (u?.id || null) !== (S.user?.id || null);
+  S.user = u;
+  if (changed) { leaveTrip(); S.tab = 'trips'; setTimeout(route); }
+});
+sb.auth.getSession().then(({ data }) => { S.user = data.session?.user || null; route(); });
+
+if ('serviceWorker' in navigator && location.protocol === 'https:') navigator.serviceWorker.register('sw.js').catch(() => {});
+}
