@@ -149,3 +149,24 @@ revoke execute on function public.leave_trip(uuid) from public, anon;
 do $$ begin
   alter publication supabase_realtime add table public.expenses, public.trip_people, public.trips;
 exception when duplicate_object then null; end $$;
+
+-- Version 0.2: Namen freigeben (z. B. nach neuem Handy) und Konten nur ueber Funktionen verknuepfen
+create or replace function public.release_person(p_person uuid)
+returns void language plpgsql security definer set search_path = public, extensions as $$
+begin
+  update trip_people set user_id = null
+   where id = p_person and user_id is not null and user_id <> auth.uid() and public.is_member(trip_id);
+end $$;
+grant execute on function public.release_person(uuid) to authenticated;
+revoke execute on function public.release_person(uuid) from public, anon;
+
+create or replace function public.guard_people_user()
+returns trigger language plpgsql as $$
+begin
+  if new.user_id is distinct from old.user_id and current_user in ('authenticated', 'anon') then
+    raise exception 'user_id can only change via join/leave/release';
+  end if;
+  return new;
+end $$;
+drop trigger if exists guard_people_user on public.trip_people;
+create trigger guard_people_user before update on public.trip_people for each row execute function public.guard_people_user();

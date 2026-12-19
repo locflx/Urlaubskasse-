@@ -1,3 +1,4 @@
+[hidden]{display:none!important}
 :root{
   color-scheme:light dark;
   --sea:#0b4f8a; --sea2:#0e6bb8; --sun:#ff7a3d; --ok:#14866d; --bad:#d6453d;
@@ -58,6 +59,7 @@ input:focus,select:focus,button:focus-visible{outline:2px solid var(--sea2);outl
 #sheet{position:fixed;inset:0;z-index:20}
 .sheet-bg{position:absolute;inset:0;background:rgba(0,0,0,.45)}
 .sheet-card{position:absolute;left:0;right:0;bottom:0;max-height:92vh;overflow:auto;background:var(--card);border-radius:22px 22px 0 0;padding:18px 16px calc(18px + var(--bot));max-width:720px;margin:0 auto}
+.sheet-x{position:sticky;top:0;float:right;width:40px;height:40px;margin:-6px -4px 0 8px;border:0;border-radius:12px;background:var(--field);font-size:24px;line-height:1;cursor:pointer;z-index:1}
 .sheet-card h3{margin:0 0 6px;font-size:20px}
 #toast{position:fixed;left:50%;transform:translateX(-50%);bottom:calc(90px + var(--bot));z-index:30;background:#111c;color:#fff;padding:12px 16px;border-radius:12px;display:flex;gap:14px;align-items:center;max-width:92vw}
 #toast button{border:0;background:none;color:var(--sun);font-weight:700;cursor:pointer}

@@ -49,8 +49,9 @@ function errText(e) {
 // ---------- Sheet (Dialog von unten) ----------
 const sheet = $('#sheet');
 function openSheet(html) {
-  sheet.querySelector('.sheet-card').innerHTML = html;
+  sheet.querySelector('.sheet-card').innerHTML = '<button class="sheet-x" type="button" aria-label="Schließen">×</button>' + html;
   sheet.hidden = false;
+  sheet.querySelector('.sheet-x').onclick = closeSheet;
   return sheet.querySelector('.sheet-card');
 }
 function closeSheet() { sheet.hidden = true; sheet.querySelector('.sheet-card').innerHTML = ''; }
@@ -80,39 +81,25 @@ function route() {
   return renderTrips();
 }
 
-// ---------- Anmeldung ----------
-function renderAuth(mode = 'login') {
+// ---------- Start ohne Konto: nur ein Name ----------
+function renderAuth() {
   header('Urlaubskasse');
   view.innerHTML = `
     <div class="hero"><div class="big">Urlaubskasse</div><p class="muted">Ausgaben eintragen, fair aufteilen, am Ende mit möglichst wenig Überweisungen abrechnen.</p></div>
-    <div class="card">
-      <div class="seg"><button data-m="login" class="${mode==='login'?'on':''}">Anmelden</button><button data-m="signup" class="${mode==='signup'?'on':''}">Neues Konto</button></div>
-      <form id="authForm">
-        ${mode==='signup' ? '<label for="aName">Dein Name</label><input id="aName" autocomplete="nickname" required maxlength="40">' : ''}
-        <label for="aMail">E-Mail</label><input id="aMail" type="email" autocomplete="email" required>
-        <label for="aPw">Passwort</label><input id="aPw" type="password" autocomplete="${mode==='signup'?'new-password':'current-password'}" required minlength="6">
-        <div id="aErr" class="err"></div>
-        <button class="btn block" style="margin-top:16px">${mode==='signup'?'Konto anlegen':'Anmelden'}</button>
-      </form>
-    </div>`;
-  view.querySelectorAll('.seg button').forEach(b => b.onclick = () => renderAuth(b.dataset.m));
+    <form id="authForm" class="card">
+      <label for="aName" style="margin-top:0">Wie heißt du?</label><input id="aName" autocomplete="nickname" required maxlength="40" placeholder="Dein Vorname">
+      <p class="muted small">Kein Konto, keine E-Mail, kein Passwort. Dein Name ist nur für deine Freunde sichtbar.</p>
+      <div id="aErr" class="err"></div>
+      <button class="btn block" style="margin-top:8px">Los geht's</button>
+    </form>`;
   $('#authForm').onsubmit = async e => {
     e.preventDefault();
     const btn = e.target.querySelector('.btn'); btn.disabled = true; $('#aErr').textContent = '';
-    const email = $('#aMail').value.trim(), password = $('#aPw').value;
-    try {
-      if (mode === 'signup') {
-        const { data, error } = await sb.auth.signUp({ email, password, options: { data: { name: $('#aName').value.trim() } } });
-        if (error) throw error;
-        if (!data.session) { $('#aErr').textContent = 'Fast geschafft: Bestätige den Link in deiner E-Mail und melde dich dann an.'; btn.disabled = false; return; }
-      } else {
-        const { error } = await sb.auth.signInWithPassword({ email, password });
-        if (error) throw error;
-      }
-    } catch (err) { $('#aErr').textContent = errText(err); btn.disabled = false; }
+    const { error } = await sb.auth.signInAnonymously({ options: { data: { name: $('#aName').value.trim() } } });
+    if (error) { $('#aErr').textContent = /anonymous/i.test(error.message) ? 'Die Anmeldung ohne Konto ist auf dem Server noch nicht eingeschaltet.' : errText(error); btn.disabled = false; }
   };
 }
-const myName = () => S.user?.user_metadata?.name || (S.user?.email || '').split('@')[0];
+const myName = () => S.user?.user_metadata?.name || (S.user?.email || '').split('@')[0] || 'Ich';
 
 // ---------- Reisen-Liste ----------
 async function renderTrips() {
@@ -347,7 +334,14 @@ async function markPaid(x) {
 function renamePerson(p) {
   const card = openSheet(`<h3>Person bearbeiten</h3><form id="rp"><label for="rpN">Name</label><input id="rpN" maxlength="40" value="${esc(p.name)}" required>
     <div id="rpE" class="err"></div><button class="btn block" style="margin-top:14px">Speichern</button></form>
+    ${p.user_id && p.user_id !== S.user.id ? '<p class="muted small" style="margin-top:14px">Hat jemand die App gelöscht oder ein neues Handy? Gib den Namen frei, dann kann er sich mit dem Code wieder zuordnen.</p><button class="btn alt block" id="rpFree">Namen freigeben</button>' : ''}
     ${!p.user_id ? '<button class="btn danger block" id="rpDel" style="margin-top:10px">Person entfernen</button>' : ''}`);
+  const free = card.querySelector('#rpFree');
+  if (free) free.onclick = async () => {
+    const { error } = await sb.rpc('release_person', { p_person: p.id });
+    if (error) { card.querySelector('#rpE').textContent = errText(error); return; }
+    closeSheet(); await loadTrip(); renderTrip(); toast('Name freigegeben');
+  };
   card.querySelector('#rp').onsubmit = async e => {
     e.preventDefault();
     const { error } = await sb.from('trip_people').update({ name: card.querySelector('#rpN').value.trim() }).eq('id', p.id);
@@ -526,19 +520,24 @@ async function renderFx() {
 function renderMore() {
   header('Mehr');
   view.innerHTML = `
-    <div class="card"><div class="row">${dot(myName(), S.user.id)}<div class="grow"><b>${esc(myName())}</b><div class="muted small">${esc(S.user.email)}</div></div></div></div>
+    <div class="card"><div class="row">${dot(myName(), S.user.id)}<div class="grow"><b>${esc(myName())}</b><div class="muted small">${S.user.email ? esc(S.user.email) : 'Auf diesem Handy angemeldet'}</div></div></div></div>
     <form id="nameF" class="card"><label for="nm" style="margin-top:0">Dein Anzeigename</label><div class="row"><input id="nm" class="grow" maxlength="40" value="${esc(myName())}"><button class="btn">Speichern</button></div></form>
     <h2>Bald dabei</h2>
     <div class="card"><p style="margin-top:0"><b>Finanzen</b></p><p class="muted" style="margin-bottom:0">Watchlist mit Aktienkursen und eigene Investmentideen, privat für dich. Kommt in einer der nächsten Versionen.</p></div>
     <button class="btn alt block" id="logout">Abmelden</button>
-    <p class="muted small center" style="margin-top:20px">Urlaubskasse · Version 0.1</p>`;
+    <p class="muted small center" style="margin-top:20px">Urlaubskasse · Version 0.2</p>`;
   $('#nameF').onsubmit = async e => {
     e.preventDefault();
     const { data, error } = await sb.auth.updateUser({ data: { name: $('#nm').value.trim() } });
     if (error) return toast(errText(error));
     S.user = data.user; toast('Gespeichert'); renderMore();
   };
-  $('#logout').onclick = async () => { await sb.auth.signOut(); };
+  $('#logout').onclick = () => {
+    const card = openSheet(`<h3>Wirklich abmelden?</h3><p class="muted">Du hast kein Konto mit Passwort. Nach dem Abmelden kommst du nur zurück in deine Reisen, indem du mit dem Code neu beitrittst und jemand deinen Namen unter „Leute“ freigibt.</p>
+      <div class="grid2"><button class="btn alt" id="loNo">Abbrechen</button><button class="btn sun" id="loYes">Abmelden</button></div>`);
+    card.querySelector('#loNo').onclick = closeSheet;
+    card.querySelector('#loYes').onclick = async () => { closeSheet(); await sb.auth.signOut(); };
+  };
 }
 
 // ---------- Start ----------
