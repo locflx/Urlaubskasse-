@@ -170,3 +170,7 @@ begin
 end $$;
 drop trigger if exists guard_people_user on public.trip_people;
 create trigger guard_people_user before update on public.trip_people for each row execute function public.guard_people_user();
+
+-- Neue Supabase-Projekte geben Tabellen nicht automatisch frei; die Zeilenregeln oben schuetzen trotzdem.
+grant usage on schema public to authenticated;
+grant select, insert, update, delete on public.trips, public.trip_people, public.expenses to authenticated;
