@@ -174,3 +174,20 @@ create trigger guard_people_user before update on public.trip_people for each ro
 -- Neue Supabase-Projekte geben Tabellen nicht automatisch frei; die Zeilenregeln oben schuetzen trotzdem.
 grant usage on schema public to authenticated;
 grant select, insert, update, delete on public.trips, public.trip_people, public.expenses to authenticated;
+
+-- Version 0.4: Belege (Fotos von Kassenzetteln), nur fuer Mitglieder der Reise sichtbar
+alter table public.expenses add column if not exists receipt text;
+
+insert into storage.buckets (id, name, public, file_size_limit, allowed_mime_types)
+values ('belege', 'belege', false, 5242880, array['image/jpeg'])
+on conflict (id) do nothing;
+
+drop policy if exists belege_select on storage.objects;
+create policy belege_select on storage.objects for select to authenticated
+  using (bucket_id = 'belege' and public.is_member(((storage.foldername(name))[1])::uuid));
+drop policy if exists belege_insert on storage.objects;
+create policy belege_insert on storage.objects for insert to authenticated
+  with check (bucket_id = 'belege' and public.is_member(((storage.foldername(name))[1])::uuid));
+drop policy if exists belege_delete on storage.objects;
+create policy belege_delete on storage.objects for delete to authenticated
+  using (bucket_id = 'belege' and public.is_member(((storage.foldername(name))[1])::uuid));

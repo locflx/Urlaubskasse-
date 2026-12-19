@@ -258,7 +258,7 @@ function renderTrip() {
       ${S.exps.length > 6 ? `<input id="q" type="search" placeholder="Suchen" value="${esc(S.q)}" style="margin-bottom:12px">` : ''}
       ${rows.length ? `<div class="card list">${rows.map(x => x.kind === 'pay' ? `
         <div class="item" data-e="${esc(x.id)}"><span class="dot" style="background:var(--ok)">⇄</span><div class="grow"><b>${esc(person(x.payer).name)} → ${esc(person(x.to_person).name)}</b><div class="muted small">Ausgleich · ${fmtDate(x.spent_on)}</div></div><span class="amt">${fmt(x.base_cents, cur)}</span></div>` : `
-        <div class="item" data-e="${esc(x.id)}">${dot(person(x.payer).name, x.payer)}<div class="grow"><b>${esc(x.title || catName(x.category))}</b><div class="muted small">${esc(person(x.payer).name)} hat bezahlt · ${fmtDate(x.spent_on)}${x.shares && x.shares._m === 'x' ? ' · einzeln' : ''}${x.currency !== cur ? ` · ${fmtNum(x.amount)} ${esc(x.currency)}` : ''}</div></div><span class="amt">${fmt(x.base_cents, cur)}</span></div>`).join('')}</div>`
+        <div class="item" data-e="${esc(x.id)}">${dot(person(x.payer).name, x.payer)}<div class="grow"><b>${esc(x.title || catName(x.category))}${x.receipt ? ' <span title="Beleg" aria-label="mit Beleg">📎</span>' : ''}</b><div class="muted small">${esc(person(x.payer).name)} hat bezahlt · ${fmtDate(x.spent_on)}${x.shares && x.shares._m === 'x' ? ' · einzeln' : ''}${x.currency !== cur ? ` · ${fmtNum(x.amount)} ${esc(x.currency)}` : ''}</div></div><span class="amt">${fmt(x.base_cents, cur)}</span></div>`).join('')}</div>`
       : `<div class="card center pad"><p><b>${S.exps.length ? 'Nichts gefunden.' : 'Noch keine Ausgaben.'}</b></p>${S.exps.length ? '' : '<p class="muted">Tipp unten rechts auf das Plus, um die erste einzutragen.</p>'}</div>`}`;
   } else if (S.tripTab === 'settle') {
     const max = Math.max(1, ...Object.values(bal).map(Math.abs));
@@ -404,6 +404,9 @@ function expenseSheet(x) {
       </div>
       <div class="grid2"><div><label for="eCat">Kategorie</label><select id="eCat">${CATS.map(c => `<option value="${c[0]}"${(x ? x.category : 'essen') === c[0] ? ' selected' : ''}>${c[1]}</option>`).join('')}</select></div>
       <div><label for="eDate">Datum</label><input id="eDate" type="date" value="${x ? x.spent_on : today()}"></div></div>
+      <label>Beleg <span class="muted small">(Foto vom Kassenzettel, freiwillig)</span></label>
+      <div id="eRcpt"></div>
+      <input id="eFile" type="file" accept="image/*" hidden>
       <div id="eErr" class="err"></div>
       <button class="btn block" style="margin-top:16px">${x ? 'Speichern' : 'Eintragen'}</button>
     </form>
@@ -472,6 +475,29 @@ function expenseSheet(x) {
   q('#eCur').onchange = () => { st.currency = q('#eCur').value; st.rateTouched = false; showRate(true); if (st.mode === 'exact') drawExact(); };
   q('#eRate').oninput = () => { const r = parseNum(q('#eRate').value); if (r > 0) { st.rate = r; st.rateTouched = true; } updatePer(); };
   q('#eDate').onchange = () => { if (st.currency !== cur && !st.rateTouched) showRate(true); };
+  st.receipt = x ? x.receipt || null : null; st.receiptChanged = false; st.newFile = null;
+  const drawRcpt = async () => {
+    const box = q('#eRcpt');
+    if (st.newFile) {
+      box.innerHTML = `<div class="row"><img id="eThumb" alt="Beleg" style="width:64px;height:64px;object-fit:cover;border-radius:10px"><span class="grow small">Neues Foto, wird beim Speichern hochgeladen</span><button type="button" class="btn sm alt" id="eRm">Entfernen</button></div>`;
+      q('#eThumb').src = URL.createObjectURL(st.newFile);
+    } else if (st.receipt) {
+      box.innerHTML = `<div class="row"><button type="button" class="btn sm alt grow" id="eView">Beleg ansehen</button><button type="button" class="btn sm alt" id="eRm">Entfernen</button></div>`;
+      q('#eView').onclick = () => showReceipt(st.receipt);
+    } else {
+      box.innerHTML = `<button type="button" class="btn alt block" id="ePick">📷 Foto machen oder auswählen</button>`;
+      q('#ePick').onclick = () => q('#eFile').click();
+    }
+    const rm = q('#eRm'); if (rm) rm.onclick = () => { st.newFile = null; if (st.receipt) { st.receipt = null; st.receiptChanged = true; } drawRcpt(); };
+  };
+  q('#eFile').onchange = async () => {
+    const f = q('#eFile').files[0]; q('#eFile').value = '';
+    if (!f) return;
+    q('#eRcpt').innerHTML = '<p class="muted small">Foto wird vorbereitet …</p>';
+    try { st.newFile = await shrinkImage(f); } catch { st.newFile = null; q('#eErr').textContent = 'Dieses Bild konnte nicht gelesen werden.'; }
+    drawRcpt();
+  };
+  drawRcpt();
   if (!x) q('#eAmt').focus();
   q('#ef').onsubmit = async e => {
     e.preventDefault();
@@ -483,12 +509,46 @@ function expenseSheet(x) {
     if (err) { q('#eErr').textContent = err; return; }
     const btn = e.target.querySelector('.btn[class="btn block"]') || e.target.querySelector('button:last-child'); btn.disabled = true;
     const row = { trip_id: t.id, kind: 'exp', title: q('#eTitle').value.trim(), amount: Math.round(amount * 100) / 100, currency: st.currency, rate: st.currency === cur ? 1 : st.rate, base_cents: c, payer: st.payer, to_person: null, shares, category: q('#eCat').value, spent_on: q('#eDate').value || today(), updated_at: new Date().toISOString() };
+    if (st.newFile) {
+      const path = `${t.id}/${crypto.randomUUID ? crypto.randomUUID() : Date.now() + '-' + Math.random().toString(36).slice(2)}.jpg`;
+      const up = await sb.storage.from('belege').upload(path, st.newFile, { contentType: 'image/jpeg' });
+      if (up.error) { q('#eErr').textContent = 'Beleg konnte nicht hochgeladen werden: ' + errText(up.error); btn.disabled = false; return; }
+      if (x && x.receipt) sb.storage.from('belege').remove([x.receipt]);
+      st.receipt = path; st.receiptChanged = true;
+    } else if (st.receiptChanged && x && x.receipt) sb.storage.from('belege').remove([x.receipt]);
+    if (st.receiptChanged) row.receipt = st.receipt;
     const r = x ? await sb.from('expenses').update(row).eq('id', x.id) : await sb.from('expenses').insert(row);
     if (r.error) { q('#eErr').textContent = errText(r.error); btn.disabled = false; return; }
     store.set('lastCur:' + t.id, st.currency);
     closeSheet(); await loadTrip(); renderTrip(); toast(x ? 'Gespeichert' : 'Eingetragen');
   };
   if (x) q('#eDel').onclick = () => deleteExpense(x);
+}
+
+// Foto verkleinern (laengste Seite 1600 px, JPEG), damit der Speicher lange reicht
+function shrinkImage(file) {
+  return new Promise((res, rej) => {
+    const img = new Image(), url = URL.createObjectURL(file);
+    img.onload = () => {
+      const m = 1600, k = Math.min(1, m / Math.max(img.naturalWidth, img.naturalHeight));
+      const c = document.createElement('canvas'); c.width = Math.round(img.naturalWidth * k); c.height = Math.round(img.naturalHeight * k);
+      c.getContext('2d').drawImage(img, 0, 0, c.width, c.height);
+      URL.revokeObjectURL(url);
+      c.toBlob(b => b ? res(b) : rej(new Error('toBlob')), 'image/jpeg', 0.72);
+    };
+    img.onerror = () => { URL.revokeObjectURL(url); rej(new Error('image')); };
+    img.src = url;
+  });
+}
+async function showReceipt(path) {
+  const { data, error } = await sb.storage.from('belege').createSignedUrl(path, 600);
+  if (error) return toast('Beleg konnte nicht geladen werden');
+  const ov = document.createElement('div');
+  ov.style.cssText = 'position:fixed;inset:0;z-index:40;background:#000;display:flex;flex-direction:column';
+  ov.innerHTML = `<div style="padding:calc(env(safe-area-inset-top) + 10px) 12px 10px;display:flex;justify-content:flex-end"><button class="icon" aria-label="Schließen">×</button></div><div style="flex:1;overflow:auto;display:grid;place-items:center"><img alt="Beleg" style="max-width:100%;height:auto"></div>`;
+  ov.querySelector('img').src = data.signedUrl;
+  ov.querySelector('button').onclick = () => ov.remove();
+  document.body.append(ov);
 }
 
 function paymentSheet(x) {
@@ -566,7 +626,7 @@ function renderMore() {
     <h2>Bald dabei</h2>
     <div class="card"><p style="margin-top:0"><b>Finanzen</b></p><p class="muted" style="margin-bottom:0">Watchlist mit Aktienkursen und eigene Investmentideen, privat für dich. Kommt in einer der nächsten Versionen.</p></div>
     <button class="btn alt block" id="logout">Abmelden</button>
-    <p class="muted small center" style="margin-top:20px">Urlaubskasse · Version 0.3</p>`;
+    <p class="muted small center" style="margin-top:20px">Urlaubskasse · Version 0.4</p>`;
   $('#nameF').onsubmit = async e => {
     e.preventDefault();
     const { data, error } = await sb.auth.updateUser({ data: { name: $('#nm').value.trim() } });
