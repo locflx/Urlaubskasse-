@@ -70,7 +70,9 @@ function header(title, back) {
 document.querySelectorAll('#tabs button').forEach(b => b.onclick = () => { S.tab = b.dataset.tab; leaveTrip(); route(); });
 $('#menu').onclick = () => { S.tab = 'more'; leaveTrip(); route(); };
 
+function saveNav() { store.set('nav', { tab: S.tab, trip: S.trip?.id || null, tripTab: S.tripTab }); }
 function route() {
+  saveNav();
   document.querySelectorAll('#tabs button').forEach(b => b.classList.toggle('on', b.dataset.tab === S.tab));
   $('#tabs').hidden = !S.user;
   document.querySelector('.fab')?.remove();
@@ -178,9 +180,9 @@ function joinSheet(code = '') {
 }
 
 // ---------- Eine Reise ----------
-async function openTrip(id) {
+async function openTrip(id, tab) {
   leaveTrip();
-  S.trip = { id }; S.tripTab = 'list'; S.q = '';
+  S.trip = { id }; S.tripTab = ['list', 'settle', 'people'].includes(tab) ? tab : 'list'; S.q = '';
   view.innerHTML = `<p class="muted center pad">Lädt …</p>`;
   header('…', () => { leaveTrip(); route(); });
   await loadTrip();
@@ -306,7 +308,7 @@ function renderTrip() {
     <div class="hero"><div class="muted small">Gesamtkosten</div><div class="big">${fmt(total, cur)}</div><div style="margin-top:6px">${status}</div></div>
     <div class="seg"><button data-t="list" class="${S.tripTab==='list'?'on':''}">Ausgaben</button><button data-t="settle" class="${S.tripTab==='settle'?'on':''}">Abrechnen</button><button data-t="people" class="${S.tripTab==='people'?'on':''}">Leute</button></div>
     ${body}`;
-  view.querySelectorAll('.seg button').forEach(b => b.onclick = () => { S.tripTab = b.dataset.t; renderTrip(); });
+  view.querySelectorAll('.seg button').forEach(b => b.onclick = () => { S.tripTab = b.dataset.t; saveNav(); renderTrip(); });
   view.querySelectorAll('[data-e]').forEach(el => el.onclick = () => expenseSheet(S.exps.find(x => x.id === el.dataset.e)));
   const q = $('#q'); if (q) q.oninput = () => { S.q = q.value; const pos = q.selectionStart; renderTrip(); const n = $('#q'); n.focus(); n.setSelectionRange(pos, pos); };
   view.querySelectorAll('[data-paid]').forEach(b => b.onclick = () => markPaid(view._transfers[b.dataset.paid]));
@@ -757,13 +759,24 @@ function renderMore() {
 }
 
 // ---------- Start ----------
+// Beim Neuladen (z. B. Runterziehen) dort weitermachen, wo man war
+let started = false;
+function start(user) {
+  if (started) return; started = true;
+  S.user = user;
+  const nav = store.get('nav', {});
+  if (user && ['trips', 'fx', 'more'].includes(nav.tab)) S.tab = nav.tab;
+  if (user && nav.trip) { openTrip(nav.trip, nav.tripTab); return; }
+  route();
+}
 sb.auth.onAuthStateChange((ev, session) => {
   const u = session?.user || null;
+  if (!started) { setTimeout(() => start(u)); return; }
   const changed = (u?.id || null) !== (S.user?.id || null);
   S.user = u;
   if (changed) { leaveTrip(); S.tab = 'trips'; setTimeout(route); }
 });
-sb.auth.getSession().then(({ data }) => { S.user = data.session?.user || null; route(); });
+sb.auth.getSession().then(({ data }) => start(data.session?.user || null));
 
 if ('serviceWorker' in navigator && location.protocol === 'https:') navigator.serviceWorker.register('sw.js').catch(() => {});
 }
