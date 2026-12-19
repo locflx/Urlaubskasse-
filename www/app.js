@@ -26,7 +26,10 @@ const CATS = [['essen','Essen & Trinken','🍽'],['unterkunft','Unterkunft','�
 const catName = k => (CATS.find(c => c[0] === k) || CATS[5])[1];
 const LAND = {EUR:'Europa',USD:'USA',GBP:'Großbritannien',CHF:'Schweiz',TRY:'Türkei',THB:'Thailand',PLN:'Polen',CZK:'Tschechien',HUF:'Ungarn',SEK:'Schweden',NOK:'Norwegen',DKK:'Dänemark',JPY:'Japan',AUD:'Australien',CAD:'Kanada',MXN:'Mexiko',BRL:'Brasilien',ZAR:'Südafrika',IDR:'Indonesien',INR:'Indien',CNY:'China',KRW:'Südkorea',SGD:'Singapur',NZD:'Neuseeland',ILS:'Israel',RON:'Rumänien',ISK:'Island',PHP:'Philippinen',MYR:'Malaysia',HKD:'Hongkong'};
 const curOpt = (c, sel) => `<option value="${c}"${sel ? ' selected' : ''}>${c}${LAND[c] ? ' · ' + LAND[c] : ''}</option>`;
-const CURS = ['EUR','USD','GBP','CHF','TRY','THB','PLN','CZK','HUF','SEK','NOK','DKK','JPY','AUD','CAD','MXN','BRL','ZAR','IDR','INR','CNY','KRW','SGD','NZD','ILS','RON','ISK','PHP','MYR','HKD'];
+Object.assign(LAND, {ALL:'Albanien',AMD:'Armenien',AZN:'Aserbaidschan',BAM:'Bosnien-Herzegowina',BYN:'Belarus',GEL:'Georgien',MDL:'Moldau',MKD:'Nordmazedonien',RSD:'Serbien',RUB:'Russland',UAH:'Ukraine',AED:'Emirate',EGP:'Ägypten',MAD:'Marokko',TND:'Tunesien',VND:'Vietnam'});
+// Europa zuerst (nach Land sortiert), dann der Rest
+const EUROPA = ['EUR','ALL','AMD','AZN','BAM','BYN','DKK','GEL','GBP','ISK','MDL','MKD','NOK','PLN','RON','RUB','SEK','CHF','RSD','CZK','TRY','UAH','HUF'];
+const CURS = [...EUROPA, ...['USD','CAD','MXN','BRL','AUD','NZD','JPY','CNY','HKD','KRW','THB','VND','IDR','MYR','SGD','PHP','INR','AED','ILS','EGP','MAD','TND','ZAR'].sort((a, b) => LAND[a].localeCompare(LAND[b], 'de'))];
 
 let toastTimer;
 function toast(msg, actionLabel, action) {
@@ -696,18 +699,20 @@ const RATE_SOURCES = [
 ];
 async function getRates(base, date) {
   const d = date && date < today() ? date : null;
-  const key = `rates:${base}:${d || 'latest'}`;
+  const key = `rates2:${base}:${d || 'latest'}`;
   const cached = store.get(key, null);
   if (cached && (d || Date.now() - cached.t < 3 * 3600e3)) return cached;
+  // EZB-Kurse zuerst; Währungen, die dort fehlen (z. B. ALL, BAM), aus der zweiten Quelle ergänzen
+  let v = null;
   for (const src of RATE_SOURCES) {
     try {
       const j = await src(base, d);
-      const v = { t: Date.now(), date: j.date, rates: { ...j.rates, [base]: 1 } };
-      store.set(key, v);
-      return v;
+      v = v ? { ...v, rates: { ...j.rates, ...v.rates } } : { t: Date.now(), date: j.date, rates: { ...j.rates, [base]: 1 } };
+      if (CURS.every(c => v.rates[c])) break;
     } catch {}
   }
-  return cached || store.get(`rates:${base}:latest`, null);
+  if (v) { store.set(key, v); return v; }
+  return cached || store.get(`rates2:${base}:latest`, null);
 }
 async function getRate(base, to, date) { const r = await getRates(base, date); return r?.rates?.[to] || null; }
 
@@ -729,7 +734,7 @@ async function renderFx() {
     </div>
     <div class="hero center"><div class="big" id="fxOut">…</div><div class="muted small" id="fxInfo"></div></div>
     <h2>Schnell-Tabelle</h2><div class="card" id="fxTable"></div>
-    <p class="muted small">Referenzkurse der Europäischen Zentralbank, werktags aktualisiert. Die zuletzt geladenen Kurse funktionieren auch ohne Internet. Wechselstuben und Banken rechnen mit Aufschlag.</p>`;
+    <p class="muted small">Kurse der Europäischen Zentralbank, werktags aktualisiert, ergänzt um eine freie Kursquelle für Währungen, die die EZB nicht führt. Die zuletzt geladenen Kurse funktionieren auch ohne Internet. Wechselstuben und Banken rechnen mit Aufschlag.</p>`;
   const calc = async () => {
     const s = { amt: $('#fxAmt').value, from: $('#fxFrom').value, to: $('#fxTo').value };
     store.set('fx', s);
