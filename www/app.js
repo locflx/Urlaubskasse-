@@ -281,12 +281,12 @@ function renderTrip() {
     body = `
       ${mine ? `<h2>Deine Rechnung</h2>
       <div class="card">${minePart.length ? minePart.map(([x, i]) => row(x, i, isMe(x.from) ? `Du schuldest <b>${esc(person(x.to).name)}</b>` : `<b>${esc(person(x.from).name)}</b> schuldet dir`)).join('') : '<p class="center muted">Du bist mit allen quitt.</p>'}</div>` : ''}
-      ${rest.length ? `<h2>${mine ? 'Zwischen den anderen' : 'Wer schuldet wem'}</h2>
-      <div class="card">${rest.map(([x, i]) => row(x, i, `<b>${esc(person(x.from).name)}</b> <span class="muted">schuldet</span> <b>${esc(person(x.to).name)}</b>`)).join('')}</div>` : ''}
+      ${!mine && rest.length ? `<h2>Wer schuldet wem</h2><div class="card">${rest.map(([x, i]) => row(x, i, `<b>${esc(person(x.from).name)}</b> <span class="muted">schuldet</span> <b>${esc(person(x.to).name)}</b>`)).join('')}</div>` : ''}
       <p class="muted small">Tipp auf einen Betrag, um zu sehen, woraus er besteht. „Erledigt“ tippen, wenn das Geld geflossen ist.</p>
       <h2>Pro Person</h2>
       <div class="card list">${S.people.map(p => { const lines = tr.filter(x => x.from === p.id || x.to === p.id).map(x => x.from === p.id ? `<div class="neg">schuldet ${esc(person(x.to).name)} ${fmt(x.cents, cur)}</div>` : `<div class="pos">bekommt von ${esc(person(x.from).name)} ${fmt(x.cents, cur)}</div>`).join(''); return `
         <div class="item" data-who="${esc(p.id)}" style="align-items:flex-start">${dot(p.name, p.id)}<div class="grow"><b>${esc(p.name)}</b><div class="small">${lines || '<span class="muted">mit allen quitt</span>'}</div></div><span class="muted">›</span></div>`; }).join('')}</div>
+      ${mine && rest.length ? `<details class="more card"><summary>Zwischen den anderen <span class="muted small">(${rest.length})</span></summary><div style="margin-top:4px">${rest.map(([x, i]) => row(x, i, `<b>${esc(person(x.from).name)}</b> <span class="muted">schuldet</span> <b>${esc(person(x.to).name)}</b>`)).join('')}</div></details>` : ''}
       <details class="more card"><summary>Wer hat wie viel verbraucht</summary><div style="margin-top:8px">${S.people.map(p => `<div class="row" style="padding:6px 0"><span class="grow">${esc(p.name)}</span><span class="amt">${fmt(spent[p.id] || 0, cur)}</span></div>`).join('')}
       <div class="row" style="padding:10px 0 0;border-top:1px solid var(--line);margin-top:6px"><b class="grow">Gesamt</b><b class="amt">${fmt(total, cur)}</b></div></div></details>
       <button class="btn alt block" id="copySum">Abrechnung als Text kopieren</button>`;
